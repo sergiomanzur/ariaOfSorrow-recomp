@@ -8,34 +8,50 @@
 #include <vector>
 
 #include "config/config_system.hpp"
+#include "symbols/cvaos_symbols.hpp"
 
 namespace aria::gameplay {
 
-// Memory layout constants transcribed from cvaos (third_party/cvaos/include/structs/ewram.h)
+// Memory layout constants verified directly against LoadsOfBytes/cvaos-decomp
+// (third_party/cvaos/include/structs/ewram.h & asm/data/data_*.s)
 namespace qol_offsets {
-    constexpr uint32_t kEquippedWeapon     = 0x13268;
-    constexpr uint32_t kEquippedRedSoul    = 0x13269;
-    constexpr uint32_t kEquippedBlueSoul   = 0x1326A;
-    constexpr uint32_t kEquippedYellowSoul = 0x1326B;
-    constexpr uint32_t kEquippedArmor      = 0x1326C;
-    constexpr uint32_t kEquippedAccessory  = 0x1326D;
+    using namespace aria::symbols::cvaos_us;
+
+    constexpr uint32_t kEquippedWeapon      = Ewram::EQUIPPED_WEAPON;       // 0x13268
+    constexpr uint32_t kEquippedRedSoul     = Ewram::EQUIPPED_RED_SOUL;     // 0x13269
+    constexpr uint32_t kEquippedBlueSoul    = Ewram::EQUIPPED_BLUE_SOUL;    // 0x1326A
+    constexpr uint32_t kEquippedYellowSoul  = Ewram::EQUIPPED_YELLOW_SOUL;  // 0x1326B
+    constexpr uint32_t kEquippedArmor       = Ewram::EQUIPPED_ARMOR;        // 0x1326C
+    constexpr uint32_t kEquippedAccessory   = Ewram::EQUIPPED_ACCESSORY;    // 0x1326D
 
     constexpr uint32_t kRedSoulInventory    = 0x1331C;
     constexpr uint32_t kBlueSoulInventory   = 0x13354;
     constexpr uint32_t kYellowSoulInventory = 0x1336E;
     constexpr uint32_t kAbilitySoulInventory= 0x13392;
 
-    constexpr uint32_t kPlayerStatsBase    = 0x131EE;
-    constexpr uint32_t kPlayerLuckStat     = 0x131F8; // currentStats[3]
+    constexpr uint32_t kPlayerStatsBase     = Ewram::CURRENT_ATK;           // 0x131EE
+    constexpr uint32_t kPlayerLuckStat      = Ewram::CURRENT_LUCK;          // 0x131F8 (currentStats[3])
 
-    constexpr uint32_t kRoomTransitionObj  = 0x00060;
-    constexpr uint32_t kMapGrid            = 0x000B4;
-    constexpr uint32_t kCameraFracX        = 0x0A078 + 0x04;
-    constexpr uint32_t kCameraFracY        = 0x0A078 + 0x08;
+    // struct GameState (ewram.h:1099-1203)
+    constexpr uint32_t kGameState           = Ewram::GAME_STATE;            // 0x00060
+    constexpr uint32_t kSubMode             = Ewram::SUB_MODE;              // 0x00064
+    constexpr uint32_t kSubModeStep         = Ewram::SUB_MODE_STEP;         // 0x00065
+    constexpr uint32_t kSubModeCounter      = Ewram::SUB_MODE_COUNTER;      // 0x00066
+    constexpr uint32_t kRoomMapPos          = Ewram::ROOM_MAP_POS;          // 0x0008C
+    constexpr uint32_t kMapGrid             = Ewram::MAP_CELLS;             // 0x000B4
+    constexpr uint32_t kTextCharTimer       = Ewram::TEXT_CHAR_TIMER;       // 0x00415
+    constexpr uint32_t kTextCharDelay       = Ewram::TEXT_CHAR_DELAY;       // 0x00416
+    constexpr uint32_t kStateFlags          = Ewram::STATE_FLAGS;           // 0x0042C
+    constexpr uint32_t kLanguage            = Ewram::LANGUAGE;              // 0x004D0
 
-    // ROM Enemy Table: 0x080E9644 -> file offset 0x0E9644 (36 bytes per enemy entry)
-    constexpr uint32_t kEnemyTableFileOffset = 0x0E9644;
-    constexpr size_t   kEnemyEntrySize       = 36;
+    // BG1 camera scroll (ewram.h:978-988, 1652): bgInfo[1] at 0x0A094
+    constexpr uint32_t kBg1CameraXPos       = Ewram::BG1_INFO + 0x04;       // 0x0A098 (16.16)
+    constexpr uint32_t kBg1CameraYPos       = Ewram::BG1_INFO + 0x08;       // 0x0A09C (16.16)
+
+    // ROM Enemy Table: 0x080E9644 -> file offset 0x0E9644 (113 entries, 36 bytes each)
+    constexpr uint32_t kEnemyTableFileOffset = RomTables::ENEMY_DATA;
+    constexpr size_t   kEnemyEntrySize       = RomTables::ENEMY_ENTRY_SIZE;
+    constexpr size_t   kEnemyCount           = RomTables::ENEMY_COUNT;
 } // namespace qol_offsets
 
 struct LoadoutPreset {
@@ -53,6 +69,8 @@ struct MiniMapCell {
     int y = 0;
     bool visited = false;
     bool revealed = false;
+    bool isSaveRoom = false;
+    bool isWarpRoom = false;
 };
 
 class QolSystem {
@@ -63,13 +81,20 @@ public:
     void SetConfig(const aria::config::GameplayConfig& config) { m_config = config; }
     const aria::config::GameplayConfig& GetConfig() const { return m_config; }
 
-    // Applied every game frame at VBlank
-    void Update(uint8_t* ewram, size_t ewramSize);
+    // Provide a read-only view of the validated USA ROM for decoding localized
+    // enemy names (sEnemyNameTextIds + sTextEntries), room flags (sMapCellRoomInfo),
+    // and equipment stat bonuses (sWeaponInfo + sArmorInfo).
+    void SetRomData(const uint8_t* romData, size_t romSize);
+
+    // Applied every game frame at VBlank. Optional bldY points to guest
+    // gDisplayRegisters.bldY (IWRAM 0x03002CAC) for fast room fade transitions.
+    void Update(uint8_t* ewram, size_t ewramSize, uint16_t* displayBldY = nullptr);
 
     // =========================================================================
     // 1. Quick Soul / Weapon Loadout Presets ("Dawn of Sorrow" Fix)
     // =========================================================================
     void CycleLoadout(uint8_t* ewram, size_t ewramSize, int direction = 1);
+    void RefreshEquipmentStats(uint8_t* ewram, size_t ewramSize) const;
     int GetActiveLoadoutIndex() const { return m_activeLoadoutIndex; }
     const LoadoutPreset& GetLoadout(int index) const { return m_loadouts[index % 3]; }
     std::string GetActiveLoadoutNotification() const;
@@ -92,7 +117,7 @@ public:
     int GetEnemySoulCount(const uint8_t* ewram, size_t ewramSize, uint16_t enemyId, const uint8_t* rom = nullptr, size_t romSize = 0) const;
     bool HasEnemySoul(const uint8_t* ewram, size_t ewramSize, uint16_t enemyId, const uint8_t* rom = nullptr, size_t romSize = 0) const;
     void QueryLocalMiniMap(const uint8_t* ewram, size_t ewramSize, int& playerRoomX, int& playerRoomY, std::vector<MiniMapCell>& outCells) const;
-    std::string GetEnemyName(uint16_t enemyId) const;
+    std::string GetEnemyName(uint16_t enemyId, uint32_t language = 1) const;
     void SetRecentTargetEnemy(uint16_t enemyId);
     uint16_t GetRecentTargetEnemy() const { return m_recentEnemyId; }
     bool HasRecentEnemy() const { return m_recentEnemyFramesRemaining > 0; }
@@ -101,7 +126,7 @@ public:
     // =========================================================================
     // 4. Fast Room Door Transitions
     // =========================================================================
-    void ProcessDoorTransitions(uint8_t* ewram, size_t ewramSize);
+    void ProcessDoorTransitions(uint8_t* ewram, size_t ewramSize, uint16_t* displayBldY = nullptr);
 
     // =========================================================================
     // 5. Fast Text & Cutscene Fast-Forward
@@ -121,6 +146,8 @@ private:
     QolSystem();
     ~QolSystem() = default;
 
+    std::string DecodeRomTextEntry(uint16_t textId, uint32_t language) const;
+
     aria::config::GameplayConfig m_config;
 
     // Loadout Presets (3 slots)
@@ -129,7 +156,9 @@ private:
     int m_notificationFramesRemaining = 0;
     std::string m_lastNotification;
 
-    // Enemy Table and Targeting
+    // ROM data view (not owned) and enemy table cache
+    const uint8_t* m_romData = nullptr;
+    size_t m_romSize = 0;
     std::vector<uint8_t> m_enemyTable;
     uint16_t m_recentEnemyId = 0xFFFF;
     int m_recentEnemyFramesRemaining = 0;

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cstdio>
 #include <iostream>
 #include <fstream>
@@ -14,9 +15,14 @@
 #include "runtime.h"
 #include "runtime_arm.h"
 
-#if defined(GBARECOMP_RUNTIME_UI)
+#if defined(GBARECOMP_RUNTIME_UI) || defined(__ANDROID__)
 #include <SDL.h>
+#if defined(__ANDROID__)
+#include <SDL_system.h>
+#endif
+#if defined(GBARECOMP_RUNTIME_UI)
 #include "imgui.h"
+#endif
 #endif
 
 #include <cmath>
@@ -35,8 +41,10 @@ static std::vector<uint8_t> g_romBuffer;
 static uint64_t g_currentFrameCount = 0;
 static uint8_t* g_activeEwram = nullptr;
 static size_t g_activeEwramSize = 0;
-static uint16_t g_savedPlayerLuck = 0;
+static int16_t g_savedPlayerLuck = 0;
 static bool g_luckTemporarilyModified = false;
+static uint16_t g_lastDropEnemyId = 0xFFFF;
+static bool g_inEnemyDropRewards = false;
 
 extern "C" int AriaTilemapProviderCallback(int bg, int hw_x, int screen_y, uint16_t* out_entry) {
     return aria::graphics::AdaptiveWidescreen::Get().ProvideTilemapEntry(bg, hw_x, screen_y, out_entry);
@@ -66,61 +74,105 @@ void AriaExtendedViewFrame(const gbarecomp::ExtendedViewFrameInfo* frame) {
 }
 
 void AriaFunctionEntryHook(uint32_t entryPc) {
-    if (entryPc == 0x080683BCu && g_activeEwram && g_activeEwramSize >= 0x20000) {
+    using namespace aria::symbols::cvaos_us;
+
+    if (entryPc == Functions::ENEMY_DROP_REWARDS && g_activeEwram && g_activeEwramSize >= 0x20000) {
         auto& qol = aria::gameplay::QolSystem::Get();
         auto& cheats = aria::gameplay::CheatSystem::Get();
-        uint32_t enemyPtr = g_cpu.R[0];
-        if (enemyPtr >= 0x02000000 && enemyPtr < 0x02040000) {
-            uint32_t offset = enemyPtr - 0x02000000;
-            // Enemy ID is stored at offset 0x36 of the enemy entity struct
-            uint8_t enemyId = g_activeEwram[offset + 0x36];
-            qol.SetRecentTargetEnemy(enemyId);
+        const uint32_t enemyPtr = g_cpu.R[0];
+        if (enemyPtr >= aria::symbols::EWRAM_BASE && enemyPtr < aria::symbols::EWRAM_BASE + g_activeEwramSize) {
+            const uint32_t offset = enemyPtr - aria::symbols::EWRAM_BASE;
+            if (offset + Ewram::ENTITY_SIZE <= g_activeEwramSize) {
+                const uint8_t enemyFlags = g_activeEwram[offset + EntityOffsets::ENEMY_FLAGS];
+                const uint8_t bossRush = g_activeEwram[Ewram::BOSS_RUSH_FLAGS] & 0x03u;
+                const uint8_t character = g_activeEwram[Ewram::CURRENT_CHARACTER];
+                const uint8_t enemyId = g_activeEwram[offset + EntityOffsets::ENEMY_ID];
 
-            // EXP Multiplier cheat
-            if (cheats.GetConfig().enableCheats && cheats.GetConfig().expMultiplier > 1.0f) {
-                if (0x1328C + sizeof(uint32_t) <= g_activeEwramSize) {
-                    uint32_t* expPtr = reinterpret_cast<uint32_t*>(g_activeEwram + 0x1328C);
-                    uint16_t baseExp = 0;
-                    if (!g_romBuffer.empty() && 0x0E9644 + enemyId * 36 + 0x12 <= g_romBuffer.size()) {
-                        baseExp = *reinterpret_cast<const uint16_t*>(g_romBuffer.data() + 0x0E9644 + enemyId * 36 + 0x10);
+                // Mirror Enemy_DropRewards early-out guards (obj_palette.c:139-145):
+                // skip if already dropped (enemyFlags & 2), Boss Rush, or Julius Mode.
+                if (!(enemyFlags & 0x02u) && bossRush == 0 && character == 0 &&
+                    enemyId < RomTables::ENEMY_COUNT) {
+                    qol.SetRecentTargetEnemy(enemyId);
+                    g_lastDropEnemyId = enemyId;
+                    g_inEnemyDropRewards = true;
+
+                    const uint8_t* enemyDef = nullptr;
+                    const size_t defOff = RomTables::ENEMY_DATA + static_cast<size_t>(enemyId) * RomTables::ENEMY_ENTRY_SIZE;
+                    if (defOff + RomTables::ENEMY_ENTRY_SIZE <= g_romBuffer.size()) {
+                        enemyDef = g_romBuffer.data() + defOff;
                     }
-                    if (baseExp > 0) {
-                        uint32_t bonusExp = static_cast<uint32_t>(baseExp * (cheats.GetConfig().expMultiplier - 1.0f));
-                        *expPtr += bonusExp;
+
+                    // EXP Multiplier cheat (applied before Enemy_DropRewards adds base EXP and calls
+                    // Player_ApplyEarnedLevels, respecting the 1.2x EXP soul bonus and 99,999,999 cap).
+                    if (cheats.GetConfig().enableCheats && cheats.GetConfig().expMultiplier > 1.0f && enemyDef) {
+                        uint32_t baseExp = *reinterpret_cast<const uint16_t*>(enemyDef + 0x10);
+                        const uint32_t soulFlags = *reinterpret_cast<const uint32_t*>(g_activeEwram + Ewram::SOUL_STATE_FLAGS);
+                        if (soulFlags & SoulStateFlags::EXP_BONUS_1_2X) {
+                            baseExp = (baseExp * 0x133u) >> 8;
+                        }
+                        if (baseExp > 0) {
+                            uint32_t* expPtr = reinterpret_cast<uint32_t*>(g_activeEwram + Ewram::CURRENT_EXP);
+                            const uint32_t bonusExp = static_cast<uint32_t>(
+                                baseExp * (cheats.GetConfig().expMultiplier - 1.0f));
+                            const uint64_t nextExp = static_cast<uint64_t>(*expPtr) + bonusExp;
+                            *expPtr = static_cast<uint32_t>(std::min<uint64_t>(nextExp, 99999999ull));
+                        }
+                    }
+
+                    // Check if this enemy actually drops a soul (soulRate != 0 && soulIndex != 0)
+                    const bool hasSoulDrop = enemyDef && (enemyDef[0x12] != 0) && (enemyDef[0x18] != 0);
+                    if (hasSoulDrop) {
+                        const bool guaranteeSoul =
+                            (cheats.GetConfig().enableCheats && cheats.GetConfig().guaranteedSouls) ||
+                            (qol.IsPitySystemEnabled() &&
+                             qol.GetEnemyDryKills(enemyId) + 1 >= static_cast<uint32_t>(qol.GetConfig().soulPityThreshold));
+
+                        if (guaranteeSoul) {
+                            // Verified universal RNG seed (core.c:160):
+                            // (0x56F086 * 0x3243F6AD + 0x1B0CB175) & 0xFFFFFFFF == 3 -> (3 >> 2) == 0
+                            // -> Mod(0, range) == 0 < chance for every enemy & range.
+                            *reinterpret_cast<uint32_t*>(g_activeEwram + Ewram::RANDOM_NUMBER) = RNG_GUARANTEED_SOUL_SEED;
+                            qol.ResetPityCounter(enemyId);
+                        } else {
+                            if (qol.IsLuckFixEnabled()) {
+                                int16_t* luckPtr = reinterpret_cast<int16_t*>(
+                                    g_activeEwram + aria::gameplay::qol_offsets::kPlayerLuckStat);
+                                g_savedPlayerLuck = *luckPtr;
+                                g_luckTemporarilyModified = true;
+                                const int32_t boosted = static_cast<int32_t>(g_savedPlayerLuck) * 8 + 512;
+                                *luckPtr = static_cast<int16_t>(std::clamp(boosted, 0, 32767));
+                            }
+                            // Record dry kill; if SoulPickup_Create fires during this call,
+                            // the hook below immediately resets the counter to 0.
+                            if (qol.IsPitySystemEnabled()) {
+                                qol.RecordEnemyKill(enemyId, false);
+                            }
+                        }
                     }
                 }
-            }
-
-            // Guaranteed Souls cheat & Soul Pity system
-            bool guaranteeSoul = (cheats.GetConfig().enableCheats && cheats.GetConfig().guaranteedSouls) ||
-                (qol.IsPitySystemEnabled() &&
-                 qol.GetEnemyDryKills(enemyId) >= static_cast<uint32_t>(qol.GetConfig().soulPityThreshold));
-
-            if (guaranteeSoul) {
-                // RNG seed 0x0600 guarantees that (RandomNumberGenerator() >> 2) % r4 == 0, forcing soul drop
-                *reinterpret_cast<uint32_t*>(g_activeEwram + 0x00008) = 0x0600;
-                qol.ResetPityCounter(enemyId);
-            } else if (qol.IsLuckFixEnabled()) {
-                uint16_t* luckPtr = reinterpret_cast<uint16_t*>(
-                    g_activeEwram + aria::gameplay::qol_offsets::kPlayerLuckStat);
-                g_savedPlayerLuck = *luckPtr;
-                g_luckTemporarilyModified = true;
-                *luckPtr = static_cast<uint16_t>(g_savedPlayerLuck * 8 + 512);
-                qol.RecordEnemyKill(enemyId, false);
             }
         }
     }
 
-    if ((entryPc == 0x0800125Cu || entryPc == 0x0800148Cu) && g_activeEwram) {
+    // Verified SoulPickup_Create (0x0804459C): resets pity counter when an enemy
+    // naturally drops a soul during Enemy_DropRewards.
+    if (entryPc == Functions::SOUL_PICKUP_CREATE && g_inEnemyDropRewards && g_lastDropEnemyId < RomTables::ENEMY_COUNT) {
+        aria::gameplay::QolSystem::Get().ResetPityCounter(g_lastDropEnemyId);
+        g_inEnemyDropRewards = false;
+    }
+
+    if ((entryPc == Functions::BG_CMD_BUFFER_WRITE_STRING ||
+         entryPc == Functions::BG_CMD_BUFFER_WRITE_STRING_DUP) && g_activeEwram) {
         uint16_t tileIndex = static_cast<uint16_t>(g_cpu.R[0]);
         uint16_t rowOffset = static_cast<uint16_t>(g_cpu.R[1]);
         uint8_t tileInfo = static_cast<uint8_t>(g_cpu.R[2]);
         uint32_t strPtr = g_cpu.R[3];
         const char* str = nullptr;
-        if (strPtr >= 0x02000000 && strPtr < 0x02040000 && (strPtr - 0x02000000) < g_activeEwramSize) {
-            str = reinterpret_cast<const char*>(g_activeEwram + (strPtr - 0x02000000));
-        } else if (strPtr >= 0x08000000 && strPtr < 0x0A000000 && !g_romBuffer.empty() && (strPtr - 0x08000000) < g_romBuffer.size()) {
-            str = reinterpret_cast<const char*>(g_romBuffer.data() + (strPtr - 0x08000000));
+        if (strPtr >= aria::symbols::EWRAM_BASE && strPtr < aria::symbols::EWRAM_BASE + g_activeEwramSize) {
+            str = reinterpret_cast<const char*>(g_activeEwram + (strPtr - aria::symbols::EWRAM_BASE));
+        } else if (strPtr >= aria::symbols::ROM_BASE && strPtr < 0x0A000000u && !g_romBuffer.empty() &&
+                   (strPtr - aria::symbols::ROM_BASE) < g_romBuffer.size()) {
+            str = reinterpret_cast<const char*>(g_romBuffer.data() + (strPtr - aria::symbols::ROM_BASE));
         }
         if (str) {
             aria::graphics::HdUiSystem::Get().OnWriteString(tileIndex, rowOffset, tileInfo, str, g_currentFrameCount);
@@ -129,12 +181,15 @@ void AriaFunctionEntryHook(uint32_t entryPc) {
 }
 
 void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
+    using namespace aria::symbols::cvaos_us;
+
     ++g_currentFrameCount;
     g_activeEwram = ewram;
     g_activeEwramSize = ewramSize;
+    g_inEnemyDropRewards = false;
 
     if (g_luckTemporarilyModified) {
-        uint16_t* luckPtr = reinterpret_cast<uint16_t*>(
+        int16_t* luckPtr = reinterpret_cast<int16_t*>(
             ewram + aria::gameplay::qol_offsets::kPlayerLuckStat);
         *luckPtr = g_savedPlayerLuck;
         g_luckTemporarilyModified = false;
@@ -148,7 +203,12 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
     aria::gameplay::GrantSystem::Get().ApplyPending(ewram, ewramSize);
 
     auto& qol = aria::gameplay::QolSystem::Get();
-    qol.Update(ewram, ewramSize);
+    uint16_t bldY = bus_read_u16(ADDR_DISPLAY_BLDY);
+    const uint16_t origBldY = bldY;
+    qol.Update(ewram, ewramSize, &bldY);
+    if (bldY != origBldY) {
+        bus_write_u16(ADDR_DISPLAY_BLDY, bldY);
+    }
 
 #if defined(GBARECOMP_RUNTIME_UI)
     // Check Keyboard Hotkeys
@@ -266,7 +326,11 @@ void AriaImGuiOverlayRender() {
                                p0.y + relY * (kCellSize + kCellSpacing));
                 ImVec2 cellMax(cellMin.x + kCellSize, cellMin.y + kCellSize);
 
-                if (cell.visited) {
+                if (cell.isSaveRoom && (cell.visited || cell.revealed)) {
+                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(215, 45, 55, 220), 2.0f);
+                } else if (cell.isWarpRoom && (cell.visited || cell.revealed)) {
+                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(225, 195, 40, 220), 2.0f);
+                } else if (cell.visited) {
                     drawList->AddRectFilled(cellMin, cellMax, IM_COL32(40, 110, 220, 200), 2.0f);
                 } else if (cell.revealed) {
                     drawList->AddRectFilled(cellMin, cellMax, IM_COL32(80, 80, 90, 160), 2.0f);
@@ -294,7 +358,9 @@ void AriaImGuiOverlayRender() {
             if (qol.HasRecentEnemy()) {
                 uint16_t enemyId = qol.GetRecentTargetEnemy();
                 int soulCount = qol.GetEnemySoulCount(g_activeEwram, g_activeEwramSize, enemyId);
-                std::string enemyName = qol.GetEnemyName(enemyId);
+                uint32_t language = *reinterpret_cast<const uint32_t*>(
+                    g_activeEwram + aria::symbols::cvaos_us::Ewram::LANGUAGE);
+                std::string enemyName = qol.GetEnemyName(enemyId, language);
                 ImGui::TextColored(ImVec4(0.8f, 0.4f, 1.0f, 1.0f), "Target: %s", enemyName.c_str());
                 ImGui::SameLine();
                 if (soulCount > 0) {
@@ -334,12 +400,6 @@ void AriaImGuiOverlayRender() {
     if (cfg.graphics.hdFonts) {
         aria::graphics::HdUiSystem::Get().RenderOverlay(
             fgDrawList, vpX, vpY, vpW, vpH, baseW, baseH, g_currentFrameCount);
-    }
-
-    if (cfg.graphics.hdBackgrounds && g_activeEwram && g_activeEwramSize >= 0x20000) {
-        aria::graphics::HdBackgroundSystem::Get().RenderBackground(
-            ImGui::GetBackgroundDrawList(), vpX, vpY, vpW, vpH, baseW, baseH,
-            g_activeEwram, g_activeEwramSize);
     }
 }
 #endif
@@ -413,7 +473,13 @@ void ShowErrorMessageBox(const std::string& title, const std::string& message) {
 #else
 namespace {
 std::string PromptUserForRom() { return ""; }
-void ShowErrorMessageBox(const std::string&, const std::string&) {}
+void ShowErrorMessageBox(const std::string& title, const std::string& message) {
+#if defined(__ANDROID__) || defined(GBARECOMP_HAVE_SDL2)
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message.c_str(), nullptr);
+#else
+    (void)title; (void)message;
+#endif
+}
 } // namespace
 #endif
 
@@ -426,7 +492,12 @@ namespace {
 // fails to find the saved ROM path, re-prompts with the picker, and litters a
 // fresh aria_config.ini + bios/ + bios.cfg wherever the process started.
 std::filesystem::path ExecutableDir(const char* argv0) {
-#if defined(_WIN32)
+#if defined(__ANDROID__)
+    const char* internal = SDL_AndroidGetInternalStoragePath();
+    if (internal && *internal) {
+        return std::filesystem::path(internal);
+    }
+#elif defined(_WIN32)
     std::wstring buf(MAX_PATH, L'\0');
     for (;;) {
         const DWORD n = GetModuleFileNameW(nullptr, buf.data(),
@@ -465,25 +536,33 @@ bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
             out = "{\"ok\":false,\"error\":\"EWRAM not initialized\"}";
             return true;
         }
-        uint8_t level = g_activeEwram[0x13279];
-        int16_t hp = *reinterpret_cast<const int16_t*>(g_activeEwram + 0x1327A);
-        int16_t mp = *reinterpret_cast<const int16_t*>(g_activeEwram + 0x1327C);
-        uint16_t maxHp = *reinterpret_cast<const uint16_t*>(g_activeEwram + 0x1327E);
-        uint16_t maxMp = *reinterpret_cast<const uint16_t*>(g_activeEwram + 0x13280);
-        uint16_t str = *reinterpret_cast<const uint16_t*>(g_activeEwram + 0x13282);
-        uint16_t con = *reinterpret_cast<const uint16_t*>(g_activeEwram + 0x13284);
-        uint16_t intStat = *reinterpret_cast<const uint16_t*>(g_activeEwram + 0x13286);
-        uint16_t lck = *reinterpret_cast<const uint16_t*>(g_activeEwram + 0x13288);
-        uint32_t exp = *reinterpret_cast<const uint32_t*>(g_activeEwram + 0x1328C);
-        uint32_t gold = *reinterpret_cast<const uint32_t*>(g_activeEwram + 0x13290);
-        uint8_t weapon = g_activeEwram[0x13268];
-        uint8_t redSoul = g_activeEwram[0x13269];
-        uint8_t blueSoul = g_activeEwram[0x1326A];
-        uint8_t yellowSoul = g_activeEwram[0x1326B];
-        uint8_t armor = g_activeEwram[0x1326C];
-        uint8_t accessory = g_activeEwram[0x1326D];
-        uint16_t totalSouls = *reinterpret_cast<const uint16_t*>(g_activeEwram + 0x13264);
-        bool invincibility = (*reinterpret_cast<const uint32_t*>(g_activeEwram + 0x13260) & 0x2000) != 0;
+        using namespace aria::symbols::cvaos_us;
+        uint8_t level = g_activeEwram[Ewram::CURRENT_LEVEL];
+        int16_t hp = *reinterpret_cast<const int16_t*>(g_activeEwram + Ewram::CURRENT_HP);
+        int16_t mp = *reinterpret_cast<const int16_t*>(g_activeEwram + Ewram::CURRENT_MP);
+        uint16_t maxHp = *reinterpret_cast<const uint16_t*>(g_activeEwram + Ewram::MAX_HP);
+        uint16_t maxMp = *reinterpret_cast<const uint16_t*>(g_activeEwram + Ewram::MAX_MP);
+        uint16_t str = *reinterpret_cast<const uint16_t*>(g_activeEwram + Ewram::BASE_STATS + 0);
+        uint16_t con = *reinterpret_cast<const uint16_t*>(g_activeEwram + Ewram::BASE_STATS + 2);
+        uint16_t intStat = *reinterpret_cast<const uint16_t*>(g_activeEwram + Ewram::BASE_STATS + 4);
+        uint16_t lck = *reinterpret_cast<const uint16_t*>(g_activeEwram + Ewram::BASE_STATS + 6);
+        int16_t atk = *reinterpret_cast<const int16_t*>(g_activeEwram + Ewram::CURRENT_ATK);
+        int16_t def = *reinterpret_cast<const int16_t*>(g_activeEwram + Ewram::CURRENT_DEF);
+        uint32_t exp = *reinterpret_cast<const uint32_t*>(g_activeEwram + Ewram::CURRENT_EXP);
+        uint32_t gold = *reinterpret_cast<const uint32_t*>(g_activeEwram + Ewram::CURRENT_GOLD);
+        uint8_t weapon = g_activeEwram[Ewram::EQUIPPED_WEAPON];
+        uint8_t redSoul = g_activeEwram[Ewram::EQUIPPED_RED_SOUL];
+        uint8_t blueSoul = g_activeEwram[Ewram::EQUIPPED_BLUE_SOUL];
+        uint8_t yellowSoul = g_activeEwram[Ewram::EQUIPPED_YELLOW_SOUL];
+        uint8_t armor = g_activeEwram[Ewram::EQUIPPED_ARMOR];
+        uint8_t accessory = g_activeEwram[Ewram::EQUIPPED_ACCESSORY];
+        uint16_t totalSouls = *reinterpret_cast<const uint16_t*>(g_activeEwram + Ewram::TOTAL_SOULS);
+        bool invincibility = (*reinterpret_cast<const uint32_t*>(g_activeEwram + Ewram::SOUL_STATE_FLAGS) &
+                              SoulStateFlags::INVINCIBLE_GUARD) != 0;
+        uint8_t area = g_activeEwram[Ewram::CURRENT_AREA];
+        uint8_t room = g_activeEwram[Ewram::CURRENT_ROOM];
+        uint8_t subMode = g_activeEwram[Ewram::SUB_MODE];
+        uint16_t song = *reinterpret_cast<const uint16_t*>(g_activeEwram + Ewram::CURRENT_SONG);
 
         int ownedWeapons = 0;
         for (size_t i = 0; i < 0x3B; ++i) {
@@ -496,25 +575,28 @@ bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
         }
 
         int activeEnemies = 0;
-        for (size_t i = 1; i < 0xE0; ++i) {
-            uint32_t off = 0x004E4 + i * 0x84;
-            if (off + 0x84 <= g_activeEwramSize) {
-                uint32_t uf = *reinterpret_cast<const uint32_t*>(g_activeEwram + off);
-                uint8_t eid = g_activeEwram[off + 0x36];
-                if (uf != 0 && eid >= 1 && eid <= 120) ++activeEnemies;
+        for (size_t i = EntitySlots::OBJECT_FIRST; i <= EntitySlots::OBJECT_LAST; ++i) {
+            uint32_t off = Ewram::ENTITY_ARRAY + static_cast<uint32_t>(i * Ewram::ENTITY_SIZE);
+            if (off + Ewram::ENTITY_SIZE <= g_activeEwramSize) {
+                uint32_t uf = *reinterpret_cast<const uint32_t*>(g_activeEwram + off + EntityOffsets::UPDATE_FUNC);
+                uint8_t eid = g_activeEwram[off + EntityOffsets::ENEMY_ID];
+                uint16_t ehp = *reinterpret_cast<const uint16_t*>(g_activeEwram + off + EntityOffsets::HP);
+                if (uf != 0 && eid < RomTables::ENEMY_COUNT && ehp > 0) ++activeEnemies;
             }
         }
 
-        char buf[512];
+        char buf[640];
         std::snprintf(buf, sizeof(buf),
             "{\"ok\":true,\"level\":%u,\"hp\":%d,\"mp\":%d,\"max_hp\":%u,\"max_mp\":%u,"
-            "\"str\":%u,\"con\":%u,\"int\":%u,\"lck\":%u,\"exp\":%u,\"gold\":%u,"
+            "\"str\":%u,\"con\":%u,\"int\":%u,\"lck\":%u,\"atk\":%d,\"def\":%d,\"exp\":%u,\"gold\":%u,"
             "\"weapon\":%u,\"red_soul\":%u,\"blue_soul\":%u,\"yellow_soul\":%u,"
             "\"armor\":%u,\"accessory\":%u,\"total_souls\":%u,\"invincibility\":%s,"
+            "\"area\":%u,\"room\":%u,\"sub_mode\":%u,\"song\":%u,"
             "\"owned_weapons\":%d,\"owned_items\":%d,\"active_enemies\":%d}",
-            level, hp, mp, maxHp, maxMp, str, con, intStat, lck, exp, gold,
+            level, hp, mp, maxHp, maxMp, str, con, intStat, lck, atk, def, exp, gold,
             weapon, redSoul, blueSoul, yellowSoul, armor, accessory, totalSouls,
-            invincibility ? "true" : "false", ownedWeapons, ownedItems, activeEnemies);
+            invincibility ? "true" : "false", area, room, subMode, song,
+            ownedWeapons, ownedItems, activeEnemies);
         out = buf;
         return true;
     }
@@ -641,7 +723,11 @@ bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
 }
 } // namespace
 
+#if defined(__ANDROID__)
+extern "C" [[gnu::visibility("default")]] int SDL_main(int argc, char* argv[]) {
+#else
 int main(int argc, char* argv[]) {
+#endif
 #if defined(_WIN32)
     HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
     if (hOut == NULL || hOut == INVALID_HANDLE_VALUE || GetFileType(hOut) == FILE_TYPE_UNKNOWN) {
@@ -722,6 +808,61 @@ int main(int argc, char* argv[]) {
             romPath = bundled.string();
         }
     }
+
+#if defined(__ANDROID__)
+    if (romPath.empty() || !std::filesystem::exists(romPath)) {
+        std::vector<std::filesystem::path> searchDirs;
+        if (const char* internal = SDL_AndroidGetInternalStoragePath(); internal && *internal) {
+            searchDirs.push_back(internal);
+        }
+        if (const char* external = SDL_AndroidGetExternalStoragePath(); external && *external) {
+            searchDirs.push_back(external);
+        }
+        searchDirs.push_back("/sdcard/AriaRecomp");
+        searchDirs.push_back("/sdcard/ROMs/GBA");
+        searchDirs.push_back("/sdcard/Download");
+        searchDirs.push_back("/storage/emulated/0/AriaRecomp");
+        searchDirs.push_back("/storage/emulated/0/ROMs/GBA");
+        searchDirs.push_back("/storage/emulated/0/Download");
+
+        for (const auto& dir : searchDirs) {
+            std::filesystem::path candidate1 = dir / "Castlevania - Aria of Sorrow (USA).gba";
+            std::filesystem::path candidate2 = dir / "cvaos_us.gba";
+            if (std::filesystem::exists(candidate1)) {
+                romPath = candidate1.string();
+                break;
+            }
+            if (std::filesystem::exists(candidate2)) {
+                romPath = candidate2.string();
+                break;
+            }
+        }
+    }
+
+    if (romPath.empty() || !std::filesystem::exists(romPath)) {
+        for (const char* assetName : {"Castlevania - Aria of Sorrow (USA).gba", "cvaos_us.gba"}) {
+            SDL_RWops* rw = SDL_RWFromFile(assetName, "rb");
+            if (rw) {
+                Sint64 size = SDL_RWsize(rw);
+                if (size > 0) {
+                    std::vector<uint8_t> buffer(size);
+                    SDL_RWread(rw, buffer.data(), 1, size);
+                    SDL_RWclose(rw);
+                    std::filesystem::path dest = exeDir / assetName;
+                    std::ofstream out(dest, std::ios::binary);
+                    if (out.is_open()) {
+                        out.write(reinterpret_cast<const char*>(buffer.data()), buffer.size());
+                        out.close();
+                        romPath = dest.string();
+                        break;
+                    }
+                } else {
+                    SDL_RWclose(rw);
+                }
+            }
+        }
+    }
+#endif
 
     // If still not found, prompt user with file dialog (for double-click workflow)
     if (!std::filesystem::exists(romPath)) {
@@ -861,19 +1002,22 @@ int main(int argc, char* argv[]) {
         aria::gameplay::GrantSystem::Get().SetSavePath(savePath.string());
     }
 
-    // The QoL enemy table for soul indicators and pity counter:
+    // The enemy template table (sEnemyData: 113 entries * 36 bytes at 0x0E9644)
+    // for QoL soul indicators/pity counter and CheatSystem One-Hit Kill validation:
     {
-        constexpr size_t kEnemyCount = 120;
+        constexpr size_t kEnemyCount = aria::symbols::cvaos_us::RomTables::ENEMY_COUNT;
         std::vector<uint8_t> enemyTable(kEnemyCount * aria::gameplay::qol_offsets::kEnemyEntrySize);
         std::ifstream rom(romPath, std::ios::binary);
         rom.seekg(aria::gameplay::qol_offsets::kEnemyTableFileOffset);
         if (rom && rom.read(reinterpret_cast<char*>(enemyTable.data()),
                             static_cast<std::streamsize>(enemyTable.size()))) {
             aria::gameplay::QolSystem::Get().SetEnemyTable(enemyTable.data(), enemyTable.size());
+            aria::gameplay::CheatSystem::Get().SetEnemyTable(enemyTable.data(), enemyTable.size());
         }
     }
 
-    // Load full ROM buffer for Adaptive Widescreen tile decoding
+    // Load full ROM buffer for Adaptive Widescreen tile decoding and QoL ROM tables
+    // (localized enemy names, equipment stat bonuses, save/warp room map flags)
     {
         std::ifstream romFile(romPath, std::ios::binary);
         if (romFile) {
@@ -883,6 +1027,7 @@ int main(int argc, char* argv[]) {
             g_romBuffer.resize(sz);
             romFile.read(reinterpret_cast<char*>(g_romBuffer.data()), sz);
             aria::graphics::AdaptiveWidescreen::Get().SetRomData(g_romBuffer.data(), g_romBuffer.size());
+            aria::gameplay::QolSystem::Get().SetRomData(g_romBuffer.data(), g_romBuffer.size());
         }
     }
 

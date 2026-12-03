@@ -18,7 +18,7 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 | **P7** | **Modular HD Graphics Replacement Pipeline** | ⚪ Pending |
 | **P8** | **Enhanced Audio & Replacement Soundtrack Packs** | ⚪ Pending |
 | **P9** | **Steam Deck Optimization, Achievements & Polish** | ⚪ Pending |
-| **P10**| **Android ARM64 Architecture & Touch Overlay** | ⚪ Future Target |
+| **P10**| **Android ARM64 Architecture & Touch Overlay** | 🟢 Complete |
 
 ---
 
@@ -34,6 +34,7 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 - [x] Complete Phase 1 static recompilation ingestion: ingested 244 function seeds, reducing runtime misses to 0 and auto-resolving 46 jump tables.
 - [x] Complete Phase 2 static recompilation formalization: modeled all 46 jump tables (762 entries), eliminated m4a 0x080DA558 overlap warning, verified 0 auto jump tables and 0 compiler warnings.
 - [x] Complete Phase 3 static recompilation sweeps: enabled `static_resume_all` (92,268 interior resume aliases), added 4 in-game function roots and 47th jump table, verified 0 misses across Soma, Julius, Boss Rush, and Audio sweeps.
+- [x] Integrate `LoadsOfBytes/cvaos-decomp` (100% byte-matching USA C decompilation) as `third_party/cvaos` upstream: built full GBARecomp ELF symbol overlay (`symbols/imported_symbols.tsv` with 3,635 named functions, `symbols/imported_data_symbols.tsv` with 303 named data symbols, `symbols/A2CE_symbols.toml` ROM data ranges), expanding AOT static coverage to 51,543 functions and 362,677 interior resume aliases with live TCP symbol resolution, plus `scripts/build_decomp_symbols.sh` and `scripts/verify_decomp_symbols.py`.
 - [x] Establish basic ROM boot cycle, interrupt dispatch, and PPU scanline sync.
 
 ### P1 — Full-Game Compatibility
@@ -65,6 +66,7 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 - [x] Implement True Adaptive Widescreen (`adaptive_widescreen.cpp`): dynamic horizontal room camera expansion via `cvaos` room boundary decoding (`bgInfo[1]`, `pBgMetadata`, metatiles), revealing additional room geometry seamlessly on multi-screen rooms with automatic fallback to 240×160 pillarbox for single-screen rooms, boss arenas, door transitions, and cutscenes.
 - [x] Implement Authentic Display Filters (`display_filters.cpp`): Whole-integer scaling (1×–5×), GBA LCD subpixel grid, AGS-001 frontlit simulation, AGS-101 backlit simulation, and CRT aperture grille scanline filters.
 - [x] Implement HD UI & Vectorized Typography (`hd_ui_system.cpp`): Hook dialogue and menu string output (`BgCmdBuffer_WriteString` at `0x0800125C` & `0x0800148C`) to render crisp, high-resolution vector text overlays with translucent dialog boxes while preserving original sprite portraits.
+- [x] Audited Adaptive Widescreen & HD Background systems against `LoadsOfBytes/cvaos-decomp`: fixed per-layer `bgInfo[bg]` / `sharedBgTileCache` / `metadata->tileData` lookups, eliminated EWRAM map-grid read bug (`0x000C4`), and gated widescreen/HD sky on verified `gameState.subMode` and `gameState.stateFlags`.
 
 ### P5 — Game-Aware Cheats & Quality-of-Life Subsystems
 - [x] Hook into `cvaos` symbol addresses for Player stats, Souls, Inventory, and RNG.
@@ -78,6 +80,7 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
   - **Fast Room Transitions**: Bypasses 16-frame screen fade waits for instant, fluid castle traversal.
   - **Fast Text & Fast-Forward**: Instant typewriter display and turbo cutscene progression.
   - **In-Game Settings Menu Integration**: 9 toggleable options exposed in the `Gameplay` section of the Esc overlay menu and saved to `aria_config.ini`.
+- [x] Audited Cheats, Grants & QoL subsystems against `LoadsOfBytes/cvaos-decomp`: fixed One-Hit Kill (`+0x34` HP, slots `0x1B..0x48`, `sEnemyData` validation, Bat ID 0), Fast Room Transitions (`gDisplayRegisters.bldY`), Fast Text (`textCharacterTimer`/`Delay`), Guaranteed Soul Drop RNG seed (`0x56F08600`), natural-drop pity reset (`SoulPickup_Create`), Loadout stat/yellow-soul refresh (`sWeaponInfo`/`sArmorInfo`), full 2-half Mini-Map with save/warp rooms (`sMapCellRoomInfo`), and ROM-decoded localized bestiary names (`sEnemyNameTextIds`/`sTextEntries`).
 
 ### P6 — Modding Subsystem
 - [ ] Implement mod manifest format (`mod.json`) with dependencies and versioning.
@@ -101,6 +104,6 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 - [ ] Performance profiling and crash dump diagnostics.
 
 ### P10 — Android ARM64 Target
-- [ ] Android NDK build configuration.
-- [ ] Virtual touch overlay and Android gamepad support.
-- [ ] Scoped storage save management.
+- [x] Android NDK build configuration (Gradle, NDK r26, CMake `main` shared library, `arm64-v8a` target).
+- [x] Virtual touch overlay and Android gamepad support (`AriaActivity` extending `SDLActivity`, controller mappings).
+- [x] Scoped storage save & ROM management (multi-directory auto-discovery and scoped storage paths).

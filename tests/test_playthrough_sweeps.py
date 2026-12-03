@@ -152,9 +152,10 @@ def main():
         # Stage 4: Boss Rush Mode Dispatch & Timer Sequence
         # =========================================================================
         print("\n--- [Stage 4: Boss Rush Mode Dispatch & Arena Processing] ---")
-        # Read PPU & Game Mode
-        ewram_mode = send_cmd({"cmd": "read_ewram", "addr": 0x02000018, "len": 4})
-        print(f"[SWEEP] Area/Room/GameMode at 0x02000018: {ewram_mode.get('data')}")
+        # Read PPU, Game Mode, and Area/Room (verified from cvaos-decomp)
+        ewram_mode = send_cmd({"cmd": "read_ewram", "addr": 0x02000010, "len": 1})
+        ewram_room = send_cmd({"cmd": "read_ewram", "addr": 0x0200009E, "len": 2})
+        print(f"[SWEEP] GameMode@0x02000010={ewram_mode.get('data')}, Area/Room@0x0200009E={ewram_room.get('data')}")
 
         # Run 60 frames under active game loop
         send_cmd({"cmd": "continue"})

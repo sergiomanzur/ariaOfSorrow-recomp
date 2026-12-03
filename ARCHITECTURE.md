@@ -36,9 +36,9 @@ This document details the architectural design and system breakdown for **AriaRe
 |  |  - JIT/Interpreter Fallback Tier for Dynamic Jump Tables          |  |
 |  |  - Cycle-Accurate PPU, DMA, Timer, Interrupt & Bus Architecture   |  |
 |  +-------------------------------------------------------------------+  |
-|  |                     cvaos Reverse-Engineered Data                 |  |
-|  |  - Symbol Tables, Memory Maps (EWRAM/IWRAM), Entity Structures    |  |
-|  |  - Verified USA ROM Checksum Gate (`abd71fe01ebb201bcc133...`)   |  |
+|  |          LoadsOfBytes/cvaos-decomp Matching C Decompilation        |  |
+|  |  - 3,635 Named ELF Functions, 303 Data Symbols, Verified Structs   |  |
+|  |  - Verified USA ROM Checksum Gate (`abd71fe01ebb201bcc133...`)     |  |
 |  +-------------------------------------------------------------------+  |
 +-------------------------------------------------------------------------+
 ```
@@ -159,10 +159,13 @@ ariaOfSorrow-recomp/
 │       └── overlay_menu.cpp
 ├── symbols/
 │   ├── cvaos_symbols.hpp
-│   └── symbols_us.json
-├── tools/
-│   ├── rom_analyzer.py
-│   └── hd_asset_packer.py
+│   ├── A2CE_symbols.toml
+│   ├── imported_symbols.tsv
+│   ├── imported_data_symbols.tsv
+│   └── function_boundaries.tsv
+├── scripts/
+│   ├── build_decomp_symbols.sh
+│   └── verify_decomp_symbols.py
 └── tests/
     ├── test_rom_validator.cpp
     ├── test_config.cpp

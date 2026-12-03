@@ -20,16 +20,6 @@ public:
 
     bool LoadBackgroundAssets(const std::string& basePath = "");
 
-    void RenderBackground(
-#if defined(GBARECOMP_RUNTIME_UI)
-        ImDrawList* bgDrawList,
-#else
-        void* bgDrawList,
-#endif
-        float vpX, float vpY, float vpW, float vpH,
-        int baseW, int baseH,
-        const uint8_t* ewram, size_t ewramSize);
-
     void CompositeToFramebuffer(uint8_t* rgb, int width, int height,
                                 const uint8_t* ewram, size_t ewramSize,
                                 uint64_t frameCount);

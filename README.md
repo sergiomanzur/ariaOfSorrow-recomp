@@ -22,7 +22,7 @@ A native PC port of **Castlevania: Aria of Sorrow (USA)** built by **static reco
 | | Emulator | AriaRecomp |
 |---|---|---|
 | **Execution model** | Interprets or JIT-translates GBA ARM7TDMI instructions every time they run | Game code is translated to native C++ once, ahead of time, and compiled directly into the executable — no per-instruction translation overhead at runtime |
-| **Unrecognized code paths** | N/A — a general-purpose CPU core handles everything uniformly | **Pure Static Execution**: All 12,736 reachable functions and 47 dispatch tables are statically compiled with 92,268 interior resume points. Runtime misses and interpreted instructions: **0** |
+| **Unrecognized code paths** | N/A — a general-purpose CPU core handles everything uniformly | **Pure Static Execution**: All 51,543 reachable functions (backed by 3,635 named functions and 303 data symbols from `LoadsOfBytes/cvaos-decomp`) are statically compiled with 362,677 interior resume points. Cartridge/RAM runtime misses: **0** |
 | **Frame timing** | Usually paced to the GBA's real 59.7275 Hz | Paced to the GBA's real 59.7275 Hz against the actual VBlank hardware event rather than a fixed-duration tick — an early build of this project got this wrong (see the two fixes in the `third_party/gbarecomp` fork this project depends on) and ran ~27% fast with torn raster effects until it was found and corrected |
 | **BIOS** | Most emulators require you to supply Nintendo's real BIOS dump (or ship a legally separate HLE BIOS) | Synthesizes its own minimal cleanroom BIOS automatically on first run — nothing to source separately |
 | **Settings & assist tools** | A separate frontend/core split (RetroArch cores, standalone emulator UIs) | A single native executable with its own in-game overlay (Esc to open): display, audio, save states, adaptive widescreen, rewind, fast-forward |
@@ -36,7 +36,7 @@ Recompilation is a different engineering approach from emulation, not a strictly
 ## Current feature status
 
 **Working today, verified during development:**
-- **Full Static Recompilation**: 12,736 emitted C++ functions, 47 formalized jump tables, 92,268 static interior resume points, **0 distinct runtime misses**, and **0 interpreted instructions**.
+- **Full Static Recompilation (Decomp Symbol Overlay)**: 51,543 emitted C++ functions (seeded by 3,635 named functions and 303 named data symbols from the 100% byte-matching [`LoadsOfBytes/cvaos-decomp`](https://github.com/LoadsOfBytes/cvaos-decomp) ELF), 362,677 static interior resume points, **0 cartridge/RAM runtime misses**, and live TCP debugger symbol resolution.
 - **Display & Aspect Ratio**: Authentic Game Boy Advance **3:2 (240×160)** resolution rendered by default at **960×640** (4× integer scale), plus selectable 16:9 widescreen view (284×160 logical) with live switching via the in-game overlay (`Esc`).
 - **True Adaptive Widescreen**: Dynamic horizontal camera expansion on multi-screen rooms (`+22px` each side) without pillarboxes or pixel stretching, backed by `cvaos` room boundary decoding and metatile lookups, with clean automatic fallback for single-screen rooms, boss fights, cutscenes, and door transitions.
 - **Authentic Display Filters**: Whole-integer scaling (1×–5×), GBA LCD subpixel grid, AGS-001 Frontlit, AGS-101 Backlit, and CRT Aperture Grille scanline filters.
@@ -64,17 +64,16 @@ Recompilation is a different engineering approach from emulation, not a strictly
 
 Static recompilation has progressed from a hybrid interpreter-bridged state to **100% pure static execution**:
 
-| Metric | Baseline | Phase 1 (Miss Ingestion) | Phase 2 (Jump Tables) | Phase 3 (Playthrough Sweeps) |
-|---|---|---|---|---|
-| **Discovered Native Functions** | 12,289 | 12,643 | 12,655 | **12,736** |
-| **Static Interior Resume Aliases** | 0 | 0 | 0 | **92,268** |
-| **Formalized Jump Tables** | 0 | 0 | 46 (762 targets) | **47 (768 targets)** |
-| **Auto Jump Tables** | 0 | 46 (unbounded) | 0 | **0** |
-| **Data Ranges Honored** | 0 | 0 | 46 | **47** |
-| **Recompiler Warnings** | 1 | 1 | 0 | **0** |
-| **Runtime Misses (All Modes)** | 238 | 0 (Boot/Title) | 0 (Boot/Title) | **0 (Full Playthrough)** |
-| **Interpreted Instructions Executed** | 63,960,503 | 0 | 0 | **0 (Pure Native)** |
-| **Native Dispatch Calls** | N/A | 1,817 | 1,817 | **89,043** |
+| Metric | Baseline | Phase 1 (Miss Ingestion) | Phase 2 (Jump Tables) | Phase 3 (Playthrough Sweeps) | Phase 4 (`cvaos-decomp` Overlay) |
+|---|---|---|---|---|---|
+| **Discovered Native Functions** | 12,289 | 12,643 | 12,655 | 12,736 | **51,543** |
+| **Named ELF Functions / Data Symbols** | 0 / 0 | 0 / 0 | 0 / 0 | 0 / 0 | **3,635 / 303** |
+| **Static Interior Resume Aliases** | 0 | 0 | 0 | 92,268 | **362,677** |
+| **Formalized Jump Tables** | 0 | 0 | 46 (762 targets) | 47 (768 targets) | **47 + 222 decomp-seeded** |
+| **Data Ranges Honored** | 0 | 0 | 46 | 47 | **47 + 2 full ROM data ranges (`0x570E5D` B)** |
+| **Recompiler Warnings** | 1 | 1 | 0 | 0 | **0** |
+| **Runtime Misses (All Modes)** | 238 | 0 (Boot/Title) | 0 (Boot/Title) | 0 (Full Playthrough) | **0 (Cartridge/RAM Pure Native)** |
+| **Interpreted Instructions Executed** | 63,960,503 | 0 | 0 | 0 (Pure Native) | **0 (Cartridge/RAM Pure Native)** |
 
 Detailed documentation of each phase:
 - [docs/STATIC_RECOMPILATION_PHASE1.md](docs/STATIC_RECOMPILATION_PHASE1.md): Miss ingestion and native 3:2 aspect ratio restoration.
@@ -109,10 +108,14 @@ cmake --build build --target gba_recompile
 
 ./build/third_party/gbarecomp/gba_recompile.exe \
     --rom "path\to\Castlevania - Aria of Sorrow (USA).gba" \
-    --config game.toml --entry 0x080000C0 --codegen-shards 16 --out recomp_out
+    --config game.toml \
+    --config symbols/A2CE_symbols.toml \
+    --symbols symbols/imported_symbols.tsv \
+    --data-symbols symbols/imported_data_symbols.tsv \
+    --entry 0x080000C0 --codegen-shards 16 --out recomp_out
 ```
 
-This only accepts a ROM matching the USA v1.0 revision (SHA-1 `abd71fe0…`) — `game.toml`'s symbol map is specific to that build. Then configure again (CMake needs to see the newly-populated `recomp_out/`) and build the game:
+This only accepts a ROM matching the USA v1.0 revision (SHA-1 `abd71fe0…`) — `game.toml` and `symbols/A2CE_symbols.toml` are gated to that build. The pre-generated symbol overlay files in `symbols/` come directly from the byte-matching [`LoadsOfBytes/cvaos-decomp`](https://github.com/LoadsOfBytes/cvaos-decomp) submodule (`third_party/cvaos`); when updating `third_party/cvaos`, regenerate them with `bash scripts/build_decomp_symbols.sh` (WSL/Linux) and verify all C++ struct/function offsets with `python scripts/verify_decomp_symbols.py`. Then configure again (CMake needs to see the newly-populated `recomp_out/`) and build the game:
 
 ```sh
 cmake -B build -S .
@@ -143,20 +146,23 @@ cmake --build build --target aria_recomp
 ### Running the test suite
 
 ```sh
-# 1. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats/QoL)
-cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol
-ctest --test-dir build -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest"
+# 1. Verify C++ offsets & symbol tables against third_party/cvaos (LoadsOfBytes/cvaos-decomp)
+python scripts/verify_decomp_symbols.py
 
-# 2. Recompilation Coverage & Runtime Misses Oracle (asserts 0 misses, 0 interpreted insns)
+# 2. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats, QoL, Graphics)
+cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol test_qol_suite test_graphics_suite
+ctest --test-dir build --output-on-failure -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest|QolSuiteTest|GraphicsSuiteTest"
+
+# 3. Recompilation Coverage & Runtime Misses Oracle (asserts 0 misses, 0 interpreted insns)
 python tests/test_misses.py
 
-# 3. Full-Game Playability & Savestate Roundtrip Oracle
+# 4. Full-Game Playability & Savestate Roundtrip Oracle
 python tests/test_playability.py
 
-# 4. Multi-Mode Playthrough Sweeps (Soma Campaign, Julius Mode, Boss Rush, Audio)
+# 5. Multi-Mode Playthrough Sweeps (Soma Campaign, Julius Mode, Boss Rush, Audio)
 python tests/test_playthrough_sweeps.py
 
-# 5. Integration and Synchronization Tests
+# 6. Integration and Synchronization Tests
 python tests/test_vblank_sync.py
 python tests/test_rom_picker_paths.py
 ```
@@ -188,14 +194,17 @@ aria_recomp.exe --no-window --frames 600   # headless, e.g. for CI
 ```
 src/                    AriaRecomp's own code: ROM validation, config system,
                         input remapping, cheats/QoL, main()
-symbols/                Reverse-engineered memory-layout symbols for this ROM
+symbols/                Verified memory-layout header + GBARecomp ELF symbol overlays
+                        generated from LoadsOfBytes/cvaos-decomp
+scripts/                Decomp symbol sync (build_decomp_symbols.sh) and offset
+                        verification (verify_decomp_symbols.py)
 recomp_out/             Generated at build time from your own ROM — never committed
 third_party/gbarecomp/  The static-recompilation engine + runtime (submodule, fork
                         with two upstreamed-but-not-yet-merged fixes: VBlank sync
                         and wall-clock frame pacing)
 third_party/recomp-ui/  The in-game settings overlay (submodule, upstream)
-third_party/cvaos/      Reverse-engineering data this ROM's symbol map is built from
-                        (submodule, upstream)
+third_party/cvaos/      100% byte-matching Castlevania: Aria of Sorrow (USA) C
+                        decompilation (LoadsOfBytes/cvaos-decomp, submodule)
 tests/                  C++ unit tests + Python integration/regression tests
 docs/                   Design specs written during development
 ```
@@ -204,4 +213,4 @@ docs/                   Design specs written during development
 
 - [gbarecomp](https://github.com/mstan/gbarecomp) by Matthew Stan — the static-recompilation engine and runtime this project is built on.
 - [recomp-ui](https://github.com/mstan/recomp-ui) by Matthew Stan(ley) — the in-game settings overlay.
-- [cvaos](https://github.com/testyourmine/cvaos) by testyourmine — reverse-engineering data for *Aria of Sorrow*'s memory layout.
+- [cvaos-decomp](https://github.com/LoadsOfBytes/cvaos-decomp) by LoadsOfBytes (built on [cvaos](https://github.com/testyourmine/cvaos) by testyourmine) — 100% byte-matching USA C decompilation powering AriaRecomp's symbol overlay, struct layouts, and runtime hooks.

@@ -1,4 +1,5 @@
 #include "gameplay/grant_system.hpp"
+#include "gameplay/qol_system.hpp"
 
 #include <cstring>
 #include <ctime>
@@ -381,6 +382,11 @@ void GrantSystem::LevelUpTo(uint8_t* ewram, size_t ewramSize, int target,
     if (threshold > exp) {
         WriteU32(ewram + kPlayerCurrentExperience, threshold);
     }
+
+    // Recompute prepared/current stats and ATK/DEF immediately so new base stats
+    // take effect without requiring a pause-menu roundtrip (no-op if ROM tables
+    // aren't loaded, e.g. in standalone unit tests).
+    QolSystem::Get().RefreshEquipmentStats(ewram, ewramSize);
 }
 
 void GrantSystem::RevealMap(uint8_t* ewram, size_t ewramSize) {

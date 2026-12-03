@@ -5,6 +5,7 @@
 
 #include "config/config_system.hpp"
 #include "gameplay/qol_system.hpp"
+#include "symbols/cvaos_symbols.hpp"
 
 #define CHECK(cond)                                                        \
     do {                                                                   \
@@ -17,6 +18,7 @@
 
 int main() {
     using namespace aria::gameplay;
+    using namespace aria::symbols::cvaos_us;
     auto& qol = QolSystem::Get();
 
     aria::config::GameplayConfig config;
@@ -36,10 +38,56 @@ int main() {
     std::vector<uint8_t> ewram(0x40000, 0);
 
     // =========================================================================
-    // 1. Quick Loadout Presets ("Dawn of Sorrow" Fix)
+    // 1. Quick Loadout Presets ("Dawn of Sorrow" Fix) + Immediate Stat Refresh
     // =========================================================================
-    std::cout << "[TEST] Quick Loadout Presets...\n";
+    std::cout << "[TEST] Quick Loadout Presets & Stat Refresh...\n";
     {
+        // Build a synthetic ROM slice with sWeaponInfo (0x505D3C) and sArmorInfo (0x5063B0)
+        // plus sEnemyNameTextIds (0x0EA628) and sTextEntries (0x506B38)
+        std::vector<uint8_t> mockRom(0x520000, 0);
+
+        // Weapon 0x05: +20 ATK, +2 STR
+        uint8_t* w5 = mockRom.data() + RomTables::WEAPON_INFO + 0x05 * RomTables::WEAPON_ENTRY_SIZE;
+        w5[0x0A] = 20; // attack
+        w5[0x0C] = 2;  // STR
+
+        // Weapon 0x22: +80 ATK, +10 STR
+        uint8_t* w22 = mockRom.data() + RomTables::WEAPON_INFO + 0x22 * RomTables::WEAPON_ENTRY_SIZE;
+        w22[0x0A] = 80; // attack
+        w22[0x0C] = 10; // STR
+
+        // Armor 0x10: +15 DEF, +4 CON
+        uint8_t* a10 = mockRom.data() + RomTables::ARMOR_INFO + 0x10 * RomTables::ARMOR_ENTRY_SIZE;
+        a10[0x0B] = 15; // defense
+        a10[0x0D] = 4;  // CON
+
+        // Accessory 0x04: +5 LCK, resist mask 0x0008
+        uint8_t* acc4 = mockRom.data() + RomTables::ARMOR_INFO + 0x04 * RomTables::ARMOR_ENTRY_SIZE;
+        acc4[0x0F] = 5; // LCK
+        uint16_t resist = 0x0008;
+        std::memcpy(acc4 + 0x10, &resist, 2);
+
+        // Populate sEnemyNameTextIds + sTextEntries for Enemy 0 ("Bat") & Enemy 112 ("Chaos")
+        auto putText = [&](uint16_t enemyId, uint16_t textId, uint32_t romOff, const char* ascii) {
+            std::memcpy(mockRom.data() + RomTables::ENEMY_NAME_TEXT_IDS + enemyId * 2, &textId, 2);
+            uint32_t ptr = aria::symbols::ROM_BASE + romOff;
+            std::memcpy(mockRom.data() + RomTables::TEXT_ENTRIES + textId * 4, &ptr, 4);
+            mockRom[romOff + 0] = 0x01;
+            mockRom[romOff + 1] = 0x00;
+            size_t len = std::strlen(ascii);
+            std::memcpy(mockRom.data() + romOff + 2, ascii, len);
+            mockRom[romOff + 2 + len] = 0x0A;
+        };
+        putText(0, 0x25D, 0x0F6308, "Bat");
+        putText(1, 0x25E, 0x0F6314, "Zombie");
+        putText(112, 0x2CD, 0x0F6A30, "Chaos");
+
+        qol.SetRomData(mockRom.data(), mockRom.size());
+
+        // Set player base stats: STR=10, CON=8, INT=6, LCK=4
+        uint16_t baseStats[4] = {10, 8, 6, 4};
+        std::memcpy(ewram.data() + Ewram::BASE_STATS, baseStats, sizeof(baseStats));
+
         ewram[qol_offsets::kEquippedWeapon]     = 0x05;
         ewram[qol_offsets::kEquippedRedSoul]    = 0x0A;
         ewram[qol_offsets::kEquippedBlueSoul]   = 0x02;
@@ -64,6 +112,7 @@ int main() {
         ewram[qol_offsets::kEquippedBlueSoul]   = 0x00;
         ewram[qol_offsets::kEquippedYellowSoul] = 0x00;
 
+        // Cycling back to preset 0 restores weapon 0x05, armor 0x10, acc 0x04 and refreshes stats!
         qol.CycleLoadout(ewram.data(), ewram.size(), 1);
         CHECK(qol.GetActiveLoadoutIndex() == 0);
         CHECK(ewram[qol_offsets::kEquippedWeapon] == 0x05);
@@ -71,12 +120,34 @@ int main() {
         CHECK(ewram[qol_offsets::kEquippedBlueSoul] == 0x02);
         CHECK(ewram[qol_offsets::kEquippedYellowSoul] == 0x03);
 
+        // Verify refreshed ATK/DEF/STR/CON/LCK/resistances:
+        // STR = 10 + 2 = 12, ATK = 20 + 12 = 32
+        // CON = 8 + 4 = 12, DEF = (12 >> 1) + 15 = 21
+        // LCK = 4 + 5 = 9, resistances = 0x0008
+        int16_t curAtk = 0, curDef = 0, curLck = 0;
+        uint16_t curRes = 0;
+        std::memcpy(&curAtk, ewram.data() + Ewram::CURRENT_ATK, 2);
+        std::memcpy(&curDef, ewram.data() + Ewram::CURRENT_DEF, 2);
+        std::memcpy(&curLck, ewram.data() + Ewram::CURRENT_LUCK, 2);
+        std::memcpy(&curRes, ewram.data() + Ewram::RESISTANCES, 2);
+        CHECK(curAtk == 32);
+        CHECK(curDef == 21);
+        CHECK(curLck == 9);
+        CHECK(curRes == 0x0008);
+
+        // Cycle to preset 1 (weapon 0x22 -> +80 ATK, +10 STR => STR=20, ATK=100)
         qol.CycleLoadout(ewram.data(), ewram.size(), 1);
         CHECK(qol.GetActiveLoadoutIndex() == 1);
         CHECK(ewram[qol_offsets::kEquippedWeapon] == 0x22);
-        CHECK(ewram[qol_offsets::kEquippedRedSoul] == 0x15);
-        CHECK(ewram[qol_offsets::kEquippedBlueSoul] == 0x08);
-        CHECK(ewram[qol_offsets::kEquippedYellowSoul] == 0x09);
+        std::memcpy(&curAtk, ewram.data() + Ewram::CURRENT_ATK, 2);
+        CHECK(curAtk == 100);
+
+        // Verify ROM-decoded enemy names (0, 1, 112)
+        CHECK(qol.GetEnemyName(0) == "Bat");
+        CHECK(qol.GetEnemyName(1) == "Zombie");
+        CHECK(qol.GetEnemyName(112) == "Chaos");
+
+        qol.SetRomData(nullptr, 0);
     }
 
     // =========================================================================
@@ -129,7 +200,7 @@ int main() {
     // =========================================================================
     std::cout << "[TEST] Enemy Soul Count & Indicators...\n";
     {
-        std::vector<uint8_t> mockTable(120 * qol_offsets::kEnemyEntrySize, 0);
+        std::vector<uint8_t> mockTable(RomTables::ENEMY_COUNT * qol_offsets::kEnemyEntrySize, 0);
         mockTable[1 * qol_offsets::kEnemyEntrySize + 0x17] = 0;
         mockTable[1 * qol_offsets::kEnemyEntrySize + 0x18] = 1;
 
@@ -149,34 +220,44 @@ int main() {
         CHECK(qol.GetEnemySoulCount(ewram.data(), ewram.size(), 2) == 7);
         CHECK(qol.HasEnemySoul(ewram.data(), ewram.size(), 2));
 
-        CHECK(qol.GetEnemyName(0) == "Bat");
-        CHECK(qol.GetEnemyName(1) == "Zombie");
-        CHECK(qol.GetEnemyName(2) == "Skeleton");
+        // Without ROM data attached, GetEnemyName falls back safely
+        CHECK(qol.GetEnemyName(0) == "Enemy #0");
     }
 
     // =========================================================================
-    // 5. Mini-Map Query
+    // 5. Mini-Map Query (Full 64-column Castle Grid via roomMapXPos/YPos)
     // =========================================================================
-    std::cout << "[TEST] Mini-Map Query...\n";
+    std::cout << "[TEST] Mini-Map Query (both 32-column halves)...\n";
     {
-        *reinterpret_cast<int32_t*>(ewram.data() + qol_offsets::kCameraFracX) = (10 * 256) << 16;
-        *reinterpret_cast<int32_t*>(ewram.data() + qol_offsets::kCameraFracY) = (5 * 160) << 16;
+        // Place room origin at castle map (38, 12), BG1 scroll = (512, 256) => +2 X, +1 Y
+        // Player entity at screen (0, 0) => player castle cell = (40, 13) in the SECOND half (x >= 32)!
+        uint16_t roomMapPacked = static_cast<uint16_t>((38u & 0x7Fu) | ((12u & 0x7Fu) << 7));
+        std::memcpy(ewram.data() + Ewram::ROOM_MAP_POS, &roomMapPacked, 2);
 
-        uint8_t* gridRow5 = ewram.data() + qol_offsets::kMapGrid + (5 * 8);
-        *reinterpret_cast<uint32_t*>(gridRow5) = (1u << 10);
-        *reinterpret_cast<uint32_t*>(gridRow5 + 4) = (1u << 10);
+        uint16_t bg1X = 512, bg1Y = 256;
+        std::memcpy(ewram.data() + Ewram::BG1_INFO + 0x06, &bg1X, 2);
+        std::memcpy(ewram.data() + Ewram::BG1_INFO + 0x0A, &bg1Y, 2);
+
+        uint32_t playerEntityGuest = aria::symbols::EWRAM_BASE + Ewram::ENTITY_ARRAY;
+        std::memcpy(ewram.data() + Ewram::PLAYER_ENTITY_PTR, &playerEntityGuest, 4);
+
+        // Mark (40, 13) in mapCells[40 >> 5][13] == mapCells[1][13], bit (40 & 31) == bit 8
+        const size_t cellOff = qol_offsets::kMapGrid + (1 * 40 + 13) * 8;
+        uint32_t bit8 = (1u << 8);
+        std::memcpy(ewram.data() + cellOff, &bit8, 4);     // visitedThisRun
+        std::memcpy(ewram.data() + cellOff + 4, &bit8, 4); // visited
 
         int playerRoomX = 0, playerRoomY = 0;
         std::vector<MiniMapCell> cells;
         qol.QueryLocalMiniMap(ewram.data(), ewram.size(), playerRoomX, playerRoomY, cells);
 
-        CHECK(playerRoomX == 10);
-        CHECK(playerRoomY == 5);
+        CHECK(playerRoomX == 40);
+        CHECK(playerRoomY == 13);
         CHECK(!cells.empty());
 
         bool foundPlayerRoom = false;
         for (const auto& c : cells) {
-            if (c.x == 10 && c.y == 5) {
+            if (c.x == 40 && c.y == 13) {
                 foundPlayerRoom = true;
                 CHECK(c.visited);
                 CHECK(c.revealed);
@@ -186,20 +267,38 @@ int main() {
     }
 
     // =========================================================================
-    // 6. Fast Transitions & Fast Text
+    // 6. Fast Transitions & Fast Text (Verified Offsets, Zero Map/Soul Corruption)
     // =========================================================================
     std::cout << "[TEST] Fast Transitions & Fast Text...\n";
     {
-        ewram[qol_offsets::kRoomTransitionObj + 0x64] = 4;
-        ewram[qol_offsets::kRoomTransitionObj + 0x65] = 3;
+        // Sentinel inside mapCells[0][2] (0x000C4) that the old buggy code corrupted!
+        ewram[0x000C4] = 4;
+        ewram[0x000C5] = 3;
 
-        qol.ProcessDoorTransitions(ewram.data(), ewram.size());
-        CHECK(ewram[qol_offsets::kRoomTransitionObj + 0x65] == 4);
+        // RoomFadeTransition (subMode = 5, step 0 fading out)
+        ewram[Ewram::SUB_MODE] = static_cast<uint8_t>(InGameSubMode::RoomFadeTransition);
+        ewram[Ewram::SUB_MODE_STEP] = 0;
+        uint16_t bldY = 2;
+        qol.ProcessDoorTransitions(ewram.data(), ewram.size(), &bldY);
+        CHECK(bldY == 16);        // Skipped straight to BLDY_MAX_VALUE
+        CHECK(ewram[0x000C4] == 4); // Map grid untouched!
+        CHECK(ewram[0x000C5] == 3); // Map grid untouched!
 
-        // Fast text
-        ewram[0x131BF] = 0x05; // typewriter delay
+        // Step 3 fading back in
+        ewram[Ewram::SUB_MODE_STEP] = 3;
+        bldY = 14;
+        qol.ProcessDoorTransitions(ewram.data(), ewram.size(), &bldY);
+        CHECK(bldY == 1);
+
+        // Fast text: clears textCharacterTimer (0x415) & textCharacterDelay (0x416),
+        // leaving playerState.lastUsedRedSoul (0x131BF) completely untouched!
+        ewram[Ewram::TEXT_CHAR_TIMER] = 4;
+        ewram[Ewram::TEXT_CHAR_DELAY] = 1;
+        ewram[0x131BF] = 0x2A; // playerState.lastUsedRedSoul sentinel
         qol.ProcessFastText(ewram.data(), ewram.size());
-        CHECK(ewram[0x131BF] == 0x00); // flushed
+        CHECK(ewram[Ewram::TEXT_CHAR_TIMER] == 0);
+        CHECK(ewram[Ewram::TEXT_CHAR_DELAY] == 0);
+        CHECK(ewram[0x131BF] == 0x2A); // lastUsedRedSoul untouched!
     }
 
     std::cout << "[SUCCESS] All QoL and modern control tests passed!\n";

@@ -6,4 +6,4 @@
 	url = https://github.com/mstan/recomp-ui.git
 [submodule "third_party/cvaos"]
 	path = third_party/cvaos
-	url = https://github.com/testyourmine/cvaos.git
+	url = https://github.com/LoadsOfBytes/cvaos-decomp.git

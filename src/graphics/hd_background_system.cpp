@@ -1,9 +1,11 @@
 #include "graphics/hd_background_system.hpp"
+#include "symbols/cvaos_symbols.hpp"
 #include <fstream>
 #include <filesystem>
 #include <iostream>
 #include <cmath>
 #include <algorithm>
+#include <cstring>
 
 namespace aria::graphics {
 
@@ -79,30 +81,6 @@ bool HdBackgroundSystem::LoadBackgroundAssets(const std::string& basePath) {
     return false;
 }
 
-void HdBackgroundSystem::RenderBackground(
-#if defined(GBARECOMP_RUNTIME_UI)
-    ImDrawList* bgDrawList,
-#else
-    void* bgDrawList,
-#endif
-    float vpX, float vpY, float vpW, float vpH,
-    int baseW, int baseH,
-    const uint8_t* ewram, size_t ewramSize) {
-#if defined(GBARECOMP_RUNTIME_UI)
-    if (!bgDrawList) return;
-
-    // Outer margin fill or subtle ambient vignette
-    ImVec2 minPos(vpX, vpY);
-    ImVec2 maxPos(vpX + vpW, vpY + vpH);
-
-    // Subtle atmospheric deep-indigo background tint
-    bgDrawList->AddRectFilled(minPos, maxPos, IM_COL32(10, 14, 28, 255));
-#else
-    (void)bgDrawList; (void)vpX; (void)vpY; (void)vpW; (void)vpH;
-    (void)baseW; (void)baseH; (void)ewram; (void)ewramSize;
-#endif
-}
-
 void HdBackgroundSystem::CompositeToFramebuffer(uint8_t* rgb, int width, int height,
                                                 const uint8_t* ewram, size_t ewramSize,
                                                 uint64_t /*frameCount*/) {
@@ -110,12 +88,29 @@ void HdBackgroundSystem::CompositeToFramebuffer(uint8_t* rgb, int width, int hei
         return;
     }
 
-    int camX = 0;
-    int camY = 0;
-    if (ewram && ewramSize >= 0x0A094 + 12) {
-        camX = *reinterpret_cast<const uint16_t*>(ewram + 0x0A094 + 0x06);
-        camY = *reinterpret_cast<const uint16_t*>(ewram + 0x0A094 + 0x0A);
+    // Safety check: ensure player is in active gameplay (not menus, title screen,
+    // map screen, pause menu, shop, or transitions). Verified against ewram.h.
+    using namespace aria::symbols::cvaos_us;
+    if (!ewram || ewramSize < Ewram::BG1_INFO + 12) {
+        return;
     }
+
+    const uint8_t subMode = ewram[Ewram::SUB_MODE];
+    if (subMode != 0 && subMode != static_cast<uint8_t>(InGameSubMode::Playing)) {
+        return;
+    }
+
+    uint32_t bg1Meta = 0;
+    std::memcpy(&bg1Meta, ewram + Ewram::BG1_INFO, sizeof(bg1Meta));
+    if (bg1Meta == 0 || bg1Meta < aria::symbols::EWRAM_BASE) {
+        return;
+    }
+
+    uint16_t camX16 = 0, camY16 = 0;
+    std::memcpy(&camX16, ewram + Ewram::BG1_INFO + 0x06, sizeof(camX16));
+    std::memcpy(&camY16, ewram + Ewram::BG1_INFO + 0x0A, sizeof(camY16));
+    int camX = camX16;
+    int camY = camY16;
 
     // Parallax scrolling
     int scrollX = static_cast<int>(camX * 0.12f);

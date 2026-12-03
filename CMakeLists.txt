@@ -4,6 +4,14 @@ project(AriaRecomp VERSION 0.1.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+
+if(ANDROID)
+    set(SDL_STATIC OFF CACHE BOOL "Build SDL static library" FORCE)
+    set(SDL_SHARED ON CACHE BOOL "Build SDL shared library" FORCE)
+    set(SDL_TEST OFF CACHE BOOL "Build SDL test" FORCE)
+    add_subdirectory(third_party/SDL2 EXCLUDE_FROM_ALL)
+endif()
 
 # recomp-ui supplies the in-game settings overlay (ImGui). gbarecomp gates the
 # whole surface on GBARECOMP_RUNTIME_UI_ROOT resolving to a checkout that has
@@ -56,7 +64,16 @@ add_library(aria_core STATIC
 file(GLOB ARIA_SHARDS
     "${CMAKE_CURRENT_SOURCE_DIR}/recomp_out/recompiled_*.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/recomp_out/dispatch_table.cpp"
+)
+
+# Symbol tables only contain static-constructor self-registrations
+# (gba_symbol_register_cart / gba_data_symbol_register_cart) that nothing
+# references by symbol name, so they must be compiled directly into the game
+# target rather than archived into libaria_shards.a (where linkers drop
+# unreferenced archive members).
+file(GLOB ARIA_SYMBOL_MAPS
     "${CMAKE_CURRENT_SOURCE_DIR}/recomp_out/symbol_map.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/recomp_out/data_symbol_map.cpp"
 )
 
 # ARIA_SHARDS is empty on a fresh clone: recomp_out/ is gitignored (it embeds
@@ -68,10 +85,20 @@ file(GLOB ARIA_SHARDS
 if(ARIA_SHARDS)
 add_library(aria_shards STATIC ${ARIA_SHARDS})
 
-# Main Executable
-add_executable(aria_recomp
-    src/main.cpp
-)
+# Main Executable / Shared Library
+if(ANDROID)
+    add_library(main SHARED
+        src/main.cpp
+        ${ARIA_SYMBOL_MAPS}
+    )
+    set(GAME_TARGET main)
+else()
+    add_executable(aria_recomp
+        src/main.cpp
+        ${ARIA_SYMBOL_MAPS}
+    )
+    set(GAME_TARGET aria_recomp)
+endif()
 
 # In-game settings overlay. gbarecomp adds only the ImGui SDL_Renderer2 adapter
 # to its runtime library; ImGui core, the SDL2 platform backend and recomp-ui's
@@ -88,12 +115,12 @@ if(GBARECOMP_RUNTIME_UI_ROOT AND
    EXISTS "${GBARECOMP_RUNTIME_UI_ROOT}/recomp_ui.cmake")
     set(RECOMP_UI_ROOT "${GBARECOMP_RUNTIME_UI_ROOT}")
     include("${GBARECOMP_RUNTIME_UI_ROOT}/recomp_ui.cmake")
-    recomp_target_launcher_ui(aria_recomp CONSOLE gba)
+    recomp_target_launcher_ui(${GAME_TARGET} CONSOLE gba)
     # Aria's own Cheats/Quality-of-Life overlay rows. Needs recomp-ui's own
     # headers (RecompRuntimeUiItem), which recomp_target_launcher_ui just
     # added to this target -- kept out of aria_core so that library stays
     # buildable without an overlay checkout at all.
-    target_sources(aria_recomp PRIVATE
+    target_sources(${GAME_TARGET} PRIVATE
         src/ui/settings_rows.cpp
         src/graphics/display_filters.cpp
         src/graphics/hd_ui_system.cpp
@@ -101,24 +128,24 @@ if(GBARECOMP_RUNTIME_UI_ROOT AND
     )
     # recomp_target_launcher_ui pins the target to C++17; main.cpp uses C++20
     # (std::string::ends_with), so restore the project standard afterwards.
-    set_target_properties(aria_recomp PROPERTIES
+    set_target_properties(${GAME_TARGET} PROPERTIES
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
     # recomp-ui is written for C++17, where u8"" literals are const char*.
     # C++20 retypes them to const char8_t*, which its ImGui glyph tables reject.
     # Disabling char8_t restores the C++17 meaning; nothing under src/ uses u8
     # literals, so this is confined to how those literals type.
     if(MSVC)
-        target_compile_options(aria_recomp PRIVATE /Zc:char8_t-)
+        target_compile_options(${GAME_TARGET} PRIVATE /Zc:char8_t-)
     else()
-        target_compile_options(aria_recomp PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-char8_t>)
+        target_compile_options(${GAME_TARGET} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-char8_t>)
     endif()
 endif()
 
 # Increase stack size for recompiled call frames
 if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_link_options(aria_recomp PRIVATE -Wl,--stack,67108864)
+    target_link_options(${GAME_TARGET} PRIVATE -Wl,--stack,67108864)
 elseif(MSVC)
-    target_link_options(aria_recomp PRIVATE /STACK:67108864)
+    target_link_options(${GAME_TARGET} PRIVATE /STACK:67108864)
 endif()
 
 # Build as a GUI (not console) app. A console-subsystem exe spawns a real
@@ -131,13 +158,13 @@ endif()
 # double-click (no parent console to attach to) now shows only the game
 # window, with no console window at all.
 if(WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
-    target_link_options(aria_recomp PRIVATE -mwindows)
+    target_link_options(${GAME_TARGET} PRIVATE -mwindows)
 elseif(MSVC)
-    target_link_options(aria_recomp PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
+    target_link_options(${GAME_TARGET} PRIVATE /SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup)
 endif()
 
 if(APPLE OR MSVC)
-    target_link_libraries(aria_recomp PRIVATE
+    target_link_libraries(${GAME_TARGET} PRIVATE
         aria_core
         aria_shards
         gbarecomp_runtime
@@ -148,7 +175,7 @@ if(APPLE OR MSVC)
         gbarecomp_heal_gate
     )
 else()
-    target_link_libraries(aria_recomp PRIVATE
+    target_link_libraries(${GAME_TARGET} PRIVATE
         -Wl,--start-group
         aria_core
         aria_shards
@@ -161,6 +188,16 @@ else()
         -Wl,--end-group
     )
 endif()
+
+if(ANDROID)
+    find_library(ANDROID_LIB android REQUIRED)
+    find_library(LOG_LIB log REQUIRED)
+    target_link_libraries(${GAME_TARGET} PRIVATE
+        SDL2::SDL2
+        ${ANDROID_LIB}
+        ${LOG_LIB}
+    )
+endif()
 endif() # ARIA_SHARDS
 if(NOT ARIA_SHARDS)
     message(STATUS
@@ -169,6 +206,7 @@ if(NOT ARIA_SHARDS)
         "aria_core and its unit tests build and run without a ROM.")
 endif()
 
+if(NOT ANDROID)
 # Enable testing
 enable_testing()
 
@@ -196,3 +234,4 @@ add_test(NAME QolSuiteTest COMMAND test_qol_suite)
 add_executable(test_graphics_suite tests/test_graphics_suite.cpp)
 target_link_libraries(test_graphics_suite PRIVATE aria_core gbarecomp_gba)
 add_test(NAME GraphicsSuiteTest COMMAND test_graphics_suite)
+endif()

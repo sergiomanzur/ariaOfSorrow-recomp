@@ -23,7 +23,8 @@ Every agent working on this codebase must adhere strictly to the rules and conve
 
 3. **Recompilation Integrity**:
    - Primary framework: **mstan/GBARecomp**.
-   - Reference decompilation: **testyourmine/cvaos** for symbols, structures, constants, data layouts, and function signatures.
+   - Reference decompilation: **LoadsOfBytes/cvaos-decomp** (100% byte-matching USA C decompilation, built on `testyourmine/cvaos`, tracked in `third_party/cvaos`) for symbols, structures, constants, data layouts, and function signatures.
+   - Regenerate symbol overlays via `scripts/build_decomp_symbols.sh` and validate all C++ offsets against the decomp with `scripts/verify_decomp_symbols.py`.
    - **Never manually edit generated recompilation shards**. If generated code is flawed, fix the underlying symbol definition, analyzer, runtime hook, or hook integration.
 
 4. **No Guessed Addresses or Offsets**:

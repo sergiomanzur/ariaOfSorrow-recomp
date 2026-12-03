@@ -19,6 +19,11 @@ public:
     // Applied every game frame boundary on EWRAM/IWRAM pointers
     void ApplyFrameCheats(uint8_t* ewram, size_t ewramSize, uint8_t* iwram, size_t iwramSize);
 
+    // Optional ROM sEnemyData table (113 entries * 36 bytes at 0x0E9644) used to
+    // distinguish active enemies from non-enemy room objects (doors, candles,
+    // platforms) sharing entityData[0x1B..0x48].
+    void SetEnemyTable(const uint8_t* table, size_t size);
+
     // Individual Cheat Toggles
     void ToggleInfiniteHP(bool enable)     { m_config.infiniteHP = enable; }
     void ToggleInfiniteMP(bool enable)     { m_config.infiniteMP = enable; }
@@ -38,6 +43,7 @@ private:
     ~CheatSystem() = default;
 
     aria::config::CheatsConfig m_config;
+    std::vector<uint8_t> m_enemyTable;
 };
 
 } // namespace aria::gameplay

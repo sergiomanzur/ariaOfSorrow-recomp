@@ -67,6 +67,7 @@ rom.cfg
 # Self-heal compile cache and per-ROM diagnostic reports (regenerated locally,
 # keyed to a specific ROM's game code)
 recomp_cache/
+recomp_cache*/
 recomp_coverage_*.json
 recomp_master_misses_*.toml.frag
 
@@ -83,5 +84,13 @@ recomp_master_misses_*.toml.frag
 *.state*
 *.pyc
 __pycache__/
-recomp_cache*/
-recomp_out/
+# Android build artifacts
+.gradle/
+android/.gradle/
+android/app/.cxx/
+android/app/build/
+android/build/
+android/local.properties
+third_party/SDL2/
+*.apk
+*.aab

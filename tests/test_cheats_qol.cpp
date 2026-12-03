@@ -161,6 +161,71 @@ int main() {
     cheats.ApplyFrameCheats(ewram.data(), ewram.size(), iwram.data(), iwram.size());
     CHECK(*reinterpret_cast<uint16_t*>(playerPtr + PlayerOffsets::HP) == 42);
 
+    // 1b. One-Hit Kill verified against LoadsOfBytes/cvaos-decomp:
+    //   - Uses EntityOffsets::HP (+0x34), NOT +0x2E (MP!)
+    //   - Covers enemyId == 0 (Bat) through 112 (Chaos)
+    //   - Scans only EntitySlots::OBJECT_FIRST..OBJECT_LAST (0x1B..0x48)
+    //   - Skips non-enemy room objects when sEnemyData is provided
+    {
+        auto mem = FreshEwram();
+        std::vector<uint8_t> mockEnemies(RomTables::ENEMY_COUNT * RomTables::ENEMY_ENTRY_SIZE, 0);
+        // Enemy 0 (Bat): updateFunc = 0x080AD645, hp = 10
+        uint32_t batUpdate = 0x080AD645u;
+        uint16_t batMaxHp = 10;
+        std::memcpy(mockEnemies.data() + 0 * RomTables::ENEMY_ENTRY_SIZE + 0x04, &batUpdate, 4);
+        std::memcpy(mockEnemies.data() + 0 * RomTables::ENEMY_ENTRY_SIZE + 0x0C, &batMaxHp, 2);
+
+        auto& ohkCheats = CheatSystem::Get();
+        aria::config::CheatsConfig ohkCfg;
+        ohkCfg.enableCheats = true;
+        ohkCfg.oneHitKill = true;
+        ohkCheats.Initialize(ohkCfg);
+        ohkCheats.SetEnemyTable(mockEnemies.data(), mockEnemies.size());
+
+        // Slot 0x1B: active Bat (enemyId = 0) with HP = 10, MP = 50
+        uint8_t* bat = mem.data() + Ewram::ENTITY_ARRAY + EntitySlots::OBJECT_FIRST * Ewram::ENTITY_SIZE;
+        std::memcpy(bat + EntityOffsets::UPDATE_FUNC, &batUpdate, 4);
+        bat[EntityOffsets::ENEMY_ID] = 0;
+        uint16_t batMp = 50;
+        std::memcpy(bat + EntityOffsets::MP, &batMp, 2);
+        std::memcpy(bat + EntityOffsets::HP, &batMaxHp, 2);
+
+        // Slot 0x1C: non-enemy room object (door/platform) reusing +0x34 for angle 0x2000
+        uint8_t* door = mem.data() + Ewram::ENTITY_ARRAY + (EntitySlots::OBJECT_FIRST + 1) * Ewram::ENTITY_SIZE;
+        uint32_t doorUpdate = 0x0804DF01u;
+        uint16_t doorAngle = 0x2000;
+        std::memcpy(door + EntityOffsets::UPDATE_FUNC, &doorUpdate, 4);
+        door[EntityOffsets::ENEMY_ID] = 0;
+        std::memcpy(door + EntityOffsets::HP, &doorAngle, 2);
+
+        // Slot 0x05 (weapon slot, outside OBJECT_FIRST..LAST): must never be touched
+        uint8_t* weapon = mem.data() + Ewram::ENTITY_ARRAY + 0x05 * Ewram::ENTITY_SIZE;
+        std::memcpy(weapon + EntityOffsets::UPDATE_FUNC, &batUpdate, 4);
+        weapon[EntityOffsets::ENEMY_ID] = 0;
+        uint16_t weaponVal = 999;
+        std::memcpy(weapon + EntityOffsets::HP, &weaponVal, 2);
+
+        ohkCheats.ApplyFrameCheats(mem.data(), mem.size(), iwram.data(), iwram.size());
+
+        uint16_t gotBatHp = 0, gotBatMp = 0, gotDoorAngle = 0, gotWeaponVal = 0;
+        std::memcpy(&gotBatHp, bat + EntityOffsets::HP, 2);
+        std::memcpy(&gotBatMp, bat + EntityOffsets::MP, 2);
+        std::memcpy(&gotDoorAngle, door + EntityOffsets::HP, 2);
+        std::memcpy(&gotWeaponVal, weapon + EntityOffsets::HP, 2);
+        CHECK(gotBatHp == 1);          // Bat HP clamped to 1
+        CHECK(gotBatMp == 50);         // Bat MP untouched (was clobbered by old +0x2E bug!)
+        CHECK(gotDoorAngle == 0x2000); // Non-enemy room object untouched
+        CHECK(gotWeaponVal == 999);    // Weapon slot untouched
+        ohkCheats.SetEnemyTable(nullptr, 0);
+    }
+
+    // 1c. Guaranteed soul RNG seed mathematical verification (core.c:160):
+    //     next = (seed >> 8) * 0x3243F6AD + 0x1B0CB175 => (next >> 2) == 0
+    {
+        uint32_t nextRng = (RNG_GUARANTEED_SOUL_SEED >> 8) * 0x3243F6ADu + 0x1B0CB175u;
+        CHECK((nextRng >> 2) == 0u);
+    }
+
     // 2. Test QoL System (Pity Rate Booster)
     auto& qol = QolSystem::Get();
     aria::config::GameplayConfig gameCfg;
