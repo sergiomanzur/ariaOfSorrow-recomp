@@ -75,9 +75,10 @@ struct GraphicsConfig {
 struct AudioConfig {
     AudioMode mode = AudioMode::Authentic;
     float masterVolume = 1.0f;
-    float musicVolume = 0.8f;
-    float sfxVolume = 0.8f;
+    float musicVolume = 1.0f;
+    float sfxVolume = 1.0f;
     bool muteOnUnfocused = true;
+    bool enableCompressedAudio = true; // Decode OGG Vorbis & FLAC alongside WAV
     std::string replacementMusicPack = "default_ost";
 };
 
@@ -108,6 +109,8 @@ struct GameplayConfig {
     bool transparentMiniMap = false;
     float miniMapOpacity = 0.8f;
     bool enemySoulIndicators = true;
+    bool showEnemyHpBars = false;
+    bool showEnemyWeaknesses = false;
 
     // Speed & Transitions
     bool fastDoorTransitions = false;
@@ -168,6 +171,7 @@ struct AccessibilityConfig {
 
 struct DeveloperConfig {
     bool enableDebugOverlay = false;
+    bool showQuickOverlay = false; // Interactive In-Game Feature Overlay [F10]
     bool showFps = false;
     bool showPlayerCoords = false;
     bool showRoomId = false;
@@ -175,6 +179,34 @@ struct DeveloperConfig {
     bool showCameraBounds = false;
     bool showVramViewer = false;
     bool logStateDeltas = false;
+};
+
+struct ModsConfig {
+    bool enableMods = false;
+    std::string modsDirectory = "mods";
+    std::unordered_map<std::string, bool> modEnabledOverrides;
+};
+
+struct PracticeConfig {
+    bool enablePracticeTools = false; // Live Room / Boss Warper
+    bool enableDebugMenus = false;    // Konami Dev Debug Menus (1967/2229/2739/4531)
+    int selectedWarpPreset = 0;
+};
+
+struct RandomizerConfig {
+    bool enableRandomizer = false;
+    uint32_t seed = 20350516u;
+    bool randomizeEnemies = true;
+    bool randomizeSoulDrops = true;
+    bool randomizeItemPickups = true;
+    bool safeLogic = true; // Never replace bosses or progression key souls/items
+};
+
+struct NetworkConfig {
+    bool enableSoulTradeNet = false; // Online Soul Trade over TCP/LAN
+    bool isHost = true;              // true = Host (Player 0), false = Join (Player 1)
+    std::string hostAddress = "127.0.0.1";
+    int port = 19890;
 };
 
 struct PathsConfig {
@@ -195,6 +227,10 @@ struct AriaConfig {
     SaveStateConfig saveStates;
     AccessibilityConfig accessibility;
     DeveloperConfig developer;
+    ModsConfig mods;
+    PracticeConfig practice;
+    RandomizerConfig randomizer;
+    NetworkConfig network;
 };
 
 class ConfigSystem {

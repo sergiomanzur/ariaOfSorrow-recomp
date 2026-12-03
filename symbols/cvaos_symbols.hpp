@@ -40,6 +40,8 @@ namespace cvaos_us {
         constexpr uint32_t RANDOM_NUMBER       = 0x00008; // u32 randomNumber (RandomNumberGenerator)
         constexpr uint32_t RANDOM_NUMBER_2     = 0x0000C; // u32 randomNumber2
         constexpr uint32_t GAME_MODE           = 0x00010; // u8  gameMode (enum TopGameMode)
+        constexpr uint32_t GAME_MODE_STAGE     = 0x00011; // u8  gameModeUpdateStage
+        constexpr uint32_t GAME_MODE_SUBSTAGE  = 0x00012; // u8  gameModeSubStage
         constexpr uint32_t INPUT_HELD          = 0x00014; // u16 inputData.heldInput
         constexpr uint32_t INPUT_NEW           = 0x00016; // u16 inputData.newInput
         constexpr uint32_t INPUT_REPEATED      = 0x00018; // u16 inputData.repeatedInput
@@ -61,12 +63,21 @@ namespace cvaos_us {
         constexpr uint32_t GAME_FLAGS          = 0x0033C; // u32 gameFlags[8] (256 story/event flags)
         constexpr uint32_t ACTIVATED_WARP_FLAGS= 0x00378; // u32 activatedWarpFlags[1]
         constexpr uint32_t BOSS_EVENT_FLAGS    = 0x0037E; // u16 bossEventFlags (BOSS_DEFEATED_*)
+        constexpr uint32_t ROOM_ENTITY_SPAWN   = 0x003D0; // struct RoomEntitySpawnState
+        constexpr uint32_t ROOM_JUMP_DEST      = 0x003F8; // struct RoomDefinition* roomJumpDestination
+        constexpr uint32_t ROOM_JUMP_CAM_X     = 0x003FC; // u16 roomJumpCameraX
+        constexpr uint32_t ROOM_JUMP_CAM_Y     = 0x003FE; // u16 roomJumpCameraY
+        constexpr uint32_t ROOM_JUMP_PLAYER_X  = 0x00400; // s16 roomJumpPlayerX
+        constexpr uint32_t ROOM_JUMP_PLAYER_Y  = 0x00402; // s16 roomJumpPlayerY
         constexpr uint32_t CONVERSATION_TEXT   = 0x0040C; // u8* gameState.conversationText
+        constexpr uint32_t INSERTED_TEXT_ADDR  = 0x00410; // u32 gameState.insertedTextAddress
         constexpr uint32_t TEXT_WINDOW_STATE   = 0x00414; // low nibble textWindowState, high nibble labelId
         constexpr uint32_t TEXT_CHAR_TIMER     = 0x00415; // u8  gameState.textCharacterTimer
         constexpr uint32_t TEXT_CHAR_DELAY     = 0x00416; // u8  gameState.textCharacterDelay (0 = instant text)
-        constexpr uint32_t TEXT_WINDOW_PAUSE   = 0x00417; // u8  gameState.textWindowPause
+        constexpr uint32_t TEXT_WINDOW_PAUSE   = 0x00417; // u8  gameState.textWindowPause (255 = closed)
         constexpr uint32_t CONVERSATION_OFFSET = 0x00418; // u16 gameState.conversationTextOffset
+        constexpr uint32_t INSERTED_TEXT_OFFSET= 0x0041A; // u8  gameState.insertedTextOffset
+        constexpr uint32_t TEXT_WINDOW_OPENING = 0x0041B; // u8  gameState.textWindowOpening (0..36)
         constexpr uint32_t STATE_FLAGS         = 0x0042C; // u32 gameState.stateFlags (STATE_*)
         constexpr uint32_t TIME_STOP_TIMER     = 0x004BE; // s16 gameState.timeStopTimer
         constexpr uint32_t SCREEN_SHAKE_PRIO   = 0x004C0; // u8  gameState.screenShakePriority
@@ -74,6 +85,7 @@ namespace cvaos_us {
         constexpr uint32_t SCREEN_SHAKE_X      = 0x004C2; // s8  gameState.screenShakeComponentX
         constexpr uint32_t SCREEN_SHAKE_Y      = 0x004C3; // s8  gameState.screenShakeComponentY
         constexpr uint32_t BOSS_RUSH_FLAGS     = 0x004CC; // bits 0..1 bossRushMode
+        constexpr uint32_t TEXT_WINDOW_PORTRAIT= 0x004CE; // u8  gameState.pad_4CE[0] (portrait idx from CMD 3)
         constexpr uint32_t LANGUAGE            = 0x004D0; // u32 gameState.language (1=EN, 2=FR, 3=DE)
 
         // Entity pool (ewram.h:854-922, 1639)
@@ -126,17 +138,66 @@ namespace cvaos_us {
         constexpr uint32_t BASE_STATS          = 0x13282; // u16 baseStats[4] (STR, CON, INT, LCK)
         constexpr uint32_t CURRENT_EXP         = 0x1328C; // u32
         constexpr uint32_t CURRENT_GOLD        = 0x13290; // u32
+        constexpr uint32_t RED_SOUL_INV        = 0x1331C; // u8 redSoulInventory[2][0x1C]
+        constexpr uint32_t BLUE_SOUL_INV       = 0x13354; // u8 blueSoulInventory[2][0xD]
+        constexpr uint32_t YELLOW_SOUL_INV     = 0x1336E; // u8 yellowSoulInventory[2][0x12]
+        constexpr uint32_t ABILITY_SOUL_INV    = 0x13392; // u8 abilitySoulInventory[3]
+
+        // Soul trade & debug menu work areas (ewram.h:1762-1773)
+        constexpr uint32_t SOUL_TRADE_PACKETS  = 0x25484; // struct SoulTradePacket soulTradePackets[2] (16B each)
+        constexpr uint32_t DEBUG_MENU_WORK     = 0x254D0; // struct DebugMenuWork debugMenuWork
+        constexpr uint32_t DEBUG_EVENT_STATE   = 0x25550; // u8 debugEventMenuState
+        constexpr uint32_t DEBUG_EVENT_SUBSTAGE= 0x25551; // u8 debugEventMenuSubStage
+        constexpr uint32_t EWRAM_STRUCT_END    = 0x25554; // sizeof(struct EwramData)
+        // Unused tail of 256 KB EWRAM (linker.ld places nothing above EwramData).
+        // Used by the opt-in randomizer to redirect a single RoomEntityRecord* safely.
+        constexpr uint32_t RANDOMIZER_RECORD_SCRATCH = 0x3F800; // 16-byte aligned scratch slot
     } // namespace Ewram
 
     // =========================================================================
     // IWRAM Layout (third_party/cvaos/linker.ld + include/structs/main.h)
     // =========================================================================
     namespace Iwram {
+        // Hitbox / hurtbox tables (linker.ld:26-28, include/structs/entity_boxes.h)
+        constexpr uint32_t PLAYER_ATTACK_RECT  = 0x01A48; // struct Rect16 gPlayerAttackRect (8 bytes)
+        constexpr uint32_t PLAYER_HURT_RECT    = 0x01A50; // struct Rect16 gPlayerHurtRect (8 bytes)
+        constexpr uint32_t ENTITY_BOXES        = 0x01A58; // struct EntityBoxes gEntityBoxes[0xD0] (8 bytes each)
+        constexpr size_t   ENTITY_BOX_COUNT    = 0xD0;
+        constexpr size_t   ENTITY_BOX_SIZE     = 0x08;    // {SpriteBox attack (4B), SpriteBox body (4B)}
+
+        // Sound & M4A player state (linker.ld:30, sound/music_player_table.inc)
+        constexpr uint32_t AUDIO_PAUSED        = 0x020D8; // u16 gAudioPaused
+        constexpr uint32_t CURRENT_SONG        = 0x020DA; // s16 gCurrentSong (-1 = none, 0..45 = BGM)
+        constexpr uint32_t MPLAY_VOLUME        = 0x020E0; // struct MusicPlayerVolume gMPlayVolume[8] (12B each)
+        constexpr size_t   MPLAY_VOLUME_SIZE   = 0x0C;
+        constexpr size_t   MPLAY_COUNT         = 8;
+        constexpr uint32_t MPLAY_TRACK_0       = 0x02260; // 7 tracks * 0x50
+        constexpr uint32_t MPLAY_TRACK_1       = 0x02490; // 5 tracks * 0x50
+        constexpr uint32_t MPLAY_TRACK_2       = 0x02620; // 1 track  * 0x50
+        constexpr uint32_t MPLAY_TRACK_3       = 0x02670; // 1 track  * 0x50
+        constexpr uint32_t MPLAY_TRACK_4       = 0x026C0; // 1 track  * 0x50
+        constexpr uint32_t MPLAY_TRACK_5       = 0x02710; // 1 track  * 0x50
+        constexpr uint32_t MPLAY_TRACK_6       = 0x02760; // 1 track  * 0x50
+        constexpr uint32_t MPLAY_TRACK_7       = 0x027B0; // 1 track  * 0x50
+        constexpr size_t   MP2K_TRACK_SIZE     = 0x50;
+        constexpr uint32_t MP2K_TRACK_STATUS   = 0x00;    // u8 status (0x80=EXIST, 0x03=VOLCHG)
+        constexpr uint32_t MP2K_TRACK_VOL_PUB  = 0x13;    // u8 volPublic (0..64, set by m4aMPlayVolumeControl)
+        constexpr uint8_t  MPT_FLG_EXIST       = 0x80;
+        constexpr uint8_t  MPT_FLG_VOLCHG      = 0x03;
+
+        // PPU shadow registers (linker.ld:41-42)
         constexpr uint32_t DISPLAY_REGISTERS   = 0x02C60; // struct DisplayRegisters gDisplayRegisters (0x03002C60)
         constexpr uint32_t DISPLAY_BLDCNT      = 0x02C60 + 0x48; // u16 bldCnt
         constexpr uint32_t DISPLAY_BLDALPHA    = 0x02C60 + 0x4A; // u16 bldAlpha
         constexpr uint32_t DISPLAY_BLDY        = 0x02C60 + 0x4C; // u16 bldY (0..16, BLDY_MAX_VALUE = 16)
         constexpr uint32_t UNK_03002CB0        = 0x02CB0; // struct Unk_03002CB0 (dispCnt at +0)
+
+        // Multi-SIO link state (linker.ld:60-61, include/agb_multi_sio_sync.h)
+        constexpr uint32_t MULTI_SIO_SYNC_STATE = 0x05190; // struct MultiSioSyncState sMultiSioSyncState
+        constexpr uint32_t LINK_FRAME_STATE     = 0x05280; // struct LinkFrameState sLinkFrameState (0x54 bytes)
+        constexpr size_t   LINK_FRAME_SLOT_SIZE = 0x10;    // struct LinkFrameSlot (16 bytes)
+        constexpr uint32_t LINK_RESULT_FLAGS_OFF= 0x4C;    // offsetof(LinkFrameState, sioResultFlags)
+        constexpr uint32_t LINK_ACTIVE_OFF      = 0x50;    // offsetof(LinkFrameState, active)
     } // namespace Iwram
 
     // =========================================================================
@@ -154,11 +215,22 @@ namespace cvaos_us {
     // ROM Data Table File Offsets (third_party/cvaos/asm/data/data_*.s)
     // =========================================================================
     namespace RomTables {
+        constexpr uint32_t DEBUG_PALETTE       = 0x0E3464; // u8 sDebugPalette[0x200]
+        constexpr size_t   DEBUG_PALETTE_SIZE  = 0x200;
+        constexpr uint32_t DEBUG_FONT_TILES    = 0x0E3664; // u8 sDebugFontTiles[0x1C00]
+        constexpr size_t   DEBUG_FONT_SIZE     = 0x1C00;
+        constexpr uint32_t DEBUG_FONT_EXTRA    = 0x0E5264; // u8 sDebugFontExtraTiles[0x100]
+        constexpr size_t   DEBUG_FONT_EXTRA_SZ = 0x100;
         constexpr uint32_t ENEMY_DATA          = 0x0E9644; // struct EntityTemplate sEnemyData[113] (0x24 bytes each)
         constexpr size_t   ENEMY_ENTRY_SIZE    = 0x24;     // 36 bytes
         constexpr size_t   ENEMY_COUNT         = 113;      // IDs 0 (Bat) .. 112 (Chaos)
         constexpr uint32_t ENEMY_NAME_TEXT_IDS = 0x0EA628; // u16 sEnemyNameTextIds[113]
         constexpr uint32_t MAP_CELL_ROOM_INFO  = 0x116650; // u16 sMapCellRoomInfo[64 * 35]
+        constexpr uint32_t SONG_TABLE          = 0x27CD38; // struct Song gSongTable[] (8 bytes: u32 hdr, u16 ms, u16 me)
+        constexpr size_t   SONG_ENTRY_SIZE     = 0x08;
+        constexpr size_t   MUS_COUNT           = 46;       // BGM IDs 0..45 (constants/songs.h)
+        constexpr uint32_t DEBUG_EXIT_OPTIONS  = 0x4F0B70; // struct DebugExitOptions sDebugExitOptions[17]
+        constexpr uint32_t KEY_SOULS           = 0x4F140C; // struct SoulKey sKeySouls[5] (untradeable key souls)
         constexpr uint32_t WEAPON_INFO         = 0x505D3C; // struct WeaponInfo sWeaponInfo[59] (0x1C bytes each)
         constexpr size_t   WEAPON_ENTRY_SIZE   = 0x1C;
         constexpr size_t   WEAPON_COUNT        = 0x3B;     // 59
@@ -168,7 +240,44 @@ namespace cvaos_us {
         constexpr uint32_t ITEM_NAME_TEXT_IDS  = 0x506734; // u16 sItemNameTextIds[]
         constexpr uint32_t TEXT_ENTRIES        = 0x506B38; // u32 sTextEntries[] (localized ROM pointers)
         constexpr uint32_t TEXT_LANG_STRIDE    = 0x3C4;    // 0 = EN, 0x3C4 = FR, 0x788 = DE (text12.c:1234)
+        constexpr uint32_t AREA_ROOM_TABLES    = 0x50EF08; // struct RoomDefinition** sAreaRoomTables[12]
+        constexpr size_t   AREA_TABLE_COUNT    = 12;
+        constexpr uint32_t WARP_ROOM_ENTRIES   = 0x525FBC; // sWarpRoomEntries
     } // namespace RomTables
+
+    // Verified offsets within struct EntityTemplate (0x24 bytes, sEnemyData)
+    // Note: enemy_common.c:811-864 proves +0x1A is 2x Weakness (1.25x Slash) and
+    // +0x1C is 0.5x Resistance (shown in Bestiary TOLERATE row y=4 vs WEAK row y=6).
+    struct EnemyTemplateOffsets {
+        static constexpr uint32_t CREATE_FUNC  = 0x00;
+        static constexpr uint32_t UPDATE_FUNC  = 0x04;
+        static constexpr uint32_t DROP_ITEM_0  = 0x08;
+        static constexpr uint32_t DROP_ITEM_1  = 0x0A;
+        static constexpr uint32_t HP           = 0x0C;
+        static constexpr uint32_t MP           = 0x0E;
+        static constexpr uint32_t EXP          = 0x10;
+        static constexpr uint32_t SOUL_RATE    = 0x12;
+        static constexpr uint32_t ATTACK       = 0x13;
+        static constexpr uint32_t DEFENSE      = 0x14;
+        static constexpr uint32_t SOUL_TYPE    = 0x17;
+        static constexpr uint32_t SOUL_INDEX   = 0x18;
+        static constexpr uint32_t WEAKNESS     = 0x1A; // u16 bits 0..8 (enemy_common.c:811)
+        static constexpr uint32_t RESIST       = 0x1C; // u16 bits 0..8 (enemy_common.c:855)
+    };
+
+    // Elemental / status attribute bitmasks (bits 0..8 in Bestiary + Hit_ResolveDamage)
+    namespace EnemyAttrBits {
+        constexpr uint16_t SLASH     = 1u << 0; // 0x001
+        constexpr uint16_t FIRE      = 1u << 1; // 0x002
+        constexpr uint16_t ICE       = 1u << 2; // 0x004
+        constexpr uint16_t LIGHTNING = 1u << 3; // 0x008
+        constexpr uint16_t DARK      = 1u << 4; // 0x010
+        constexpr uint16_t HOLY      = 1u << 5; // 0x020
+        constexpr uint16_t POISON    = 1u << 6; // 0x040
+        constexpr uint16_t CURSE     = 1u << 7; // 0x080
+        constexpr uint16_t STONE     = 1u << 8; // 0x100
+        constexpr uint16_t DISPLAY_MASK = 0x01FFu;
+    } // namespace EnemyAttrBits
 
     // =========================================================================
     // Entity Slot Ranges (third_party/cvaos/include/constants/entity_slots.h)
@@ -199,10 +308,24 @@ namespace cvaos_us {
         static constexpr uint32_t POS_X_INT      = 0x42; // 0x526: s16/u16 integer X
         static constexpr uint32_t POS_Y          = 0x44; // 0x528: 16.16 (integer at +0x46)
         static constexpr uint32_t POS_Y_INT      = 0x46; // 0x52A: s16 integer Y
+        static constexpr uint32_t VEL_X          = 0x48; // 0x52C: 16.16 velocity X
+        static constexpr uint32_t VEL_Y          = 0x4C; // 0x530: 16.16 velocity Y
+        static constexpr uint32_t RENDER_FLAGS_0 = 0x58; // 0x53C: bit 5 hidden, bit 6 flipX, bit 7 flipY
         static constexpr uint32_t RENDER_FLAGS_1 = 0x59; // 0x53D: bit 3 = deleteRequested
-        static constexpr uint32_t HIT_FLAGS      = 0x72; // 0x556: bit 0 active, bit 2 cannot be hit
+        static constexpr uint32_t HIT_TYPE       = 0x70; // 0x554: u8  hit.type
+        static constexpr uint32_t HIT_NO_CONTACT = 0x71; // 0x555: u8  hit.noContactDamage (nonzero = attack box only)
+        static constexpr uint32_t HIT_FLAGS      = 0x72; // 0x556: bit 0 active, bit 1 no attack, bit 2 no damage
+        static constexpr uint32_t HIT_BOX_SLOT   = 0x73; // 0x557: u8  hit.boxSlot (index into gEntityBoxes)
+        static constexpr uint32_t HIT_ON_HIT     = 0x7C; // 0x560: void* onHit callback
         static constexpr uint32_t HIT_ON_HURT    = 0x80; // 0x564: void* onHurt callback
     };
+
+    // EntityHit.flags bitmasks (include/constants/hit_flags.h)
+    namespace HitFlags {
+        constexpr uint8_t ACTIVE    = 0x01u;
+        constexpr uint8_t NO_ATTACK = 0x02u;
+        constexpr uint8_t NO_DAMAGE = 0x04u;
+    } // namespace HitFlags
 
     // Offsets relative to ADDR_PLAYER_ENTITY (struct PlayerStatus at EWRAM+0x1325C)
     struct PlayerOffsets {
@@ -244,9 +367,18 @@ namespace cvaos_us {
         Credits            = 6,
         IntroCutscene      = 7,
         BossRushMenu       = 8,
+        Empty9             = 9,
         SoulTradeMenu      = 10,
         SoundTestMenu      = 11,
-        LicensedByNintendo = 12
+        LicensedByNintendo = 12,
+        Reset              = 13,
+        Debug              = 14,
+        UnkF               = 15,
+        DebugExit          = 16,
+        DebugTestMenu      = 17, // "1967": ENEMY / SDTEST / START / OBJTEST
+        DebugRoom          = 18, // "2229": sDebugRoom test arena
+        DebugNestedMenu    = 19, // "2739": BG / OBJ / ETC test suite
+        DebugEventMenu     = 20  // "4531": cutscene & event scene launcher
     };
 
     // In-game subMode values (third_party/cvaos/src/mode/in_game.c)
@@ -308,27 +440,60 @@ namespace cvaos_us {
     namespace Functions {
         constexpr uint32_t BG_CMD_BUFFER_WRITE_STRING     = 0x0800125Cu;
         constexpr uint32_t BG_CMD_BUFFER_WRITE_STRING_DUP = 0x0800148Cu;
+        constexpr uint32_t GAME_MODE_DEBUG_UPDATE         = 0x08002454u;
+        constexpr uint32_t GAME_MODE_DEBUG_EXIT_UPDATE    = 0x08002588u;
+        constexpr uint32_t GAME_MODE_SOUL_TRADE_MENU      = 0x0800A3A4u;
+        constexpr uint32_t ROOM_ENTITY_SPAWN              = 0x0800F1FCu;
+        constexpr uint32_t ROOM_ENTITY_SPAWN_VISIBLE_X    = 0x0800F4F8u;
+        constexpr uint32_t ROOM_ENTITY_SPAWN_VISIBLE_Y    = 0x0800F5BCu;
+        constexpr uint32_t ROOM_ENTITY_SPAWN_ON_SCROLL    = 0x0800F750u;
         constexpr uint32_t ROOM_TRANSITION_BEGIN          = 0x08010244u;
         constexpr uint32_t ROOM_TRANSITION_UPDATE         = 0x080104ECu;
         constexpr uint32_t ROOM_FADE_TRANSITION_UPDATE    = 0x080106DCu;
         constexpr uint32_t MAP_MARK_CURRENT_CELL          = 0x08011430u;
+        constexpr uint32_t ROOM_JUMP_BEGIN                = 0x08011AD0u;
+        constexpr uint32_t ROOM_JUMP_UPDATE               = 0x08011B2Cu;
         constexpr uint32_t SCREEN_SHAKE_UPDATE            = 0x08011CD0u;
+        constexpr uint32_t ROOM_JUMP_SET_DESTINATION      = 0x08011F44u;
         constexpr uint32_t MUSIC_UPDATE_ROOM              = 0x08013960u;
         constexpr uint32_t PLAYER_APPLY_CONTACT_DAMAGE    = 0x08021654u;
         constexpr uint32_t BLUE_SOUL_STOP_ALL             = 0x0802DFF0u;
         constexpr uint32_t YELLOW_SOUL_RESTART            = 0x08031FC4u;
         constexpr uint32_t YELLOW_SOUL_STOP               = 0x080321C4u;
         constexpr uint32_t PLAYER_APPLY_EARNED_LEVELS     = 0x08033CACu;
+        constexpr uint32_t GAME_MODE_DEBUG_TEST_MENU      = 0x08035930u;
+        constexpr uint32_t GAME_MODE_DEBUG_ROOM           = 0x08036670u;
+        constexpr uint32_t GAME_MODE_DEBUG_NESTED_MENU    = 0x0803681Cu;
+        constexpr uint32_t GAME_MODE_DEBUG_EVENT_MENU     = 0x08038A38u;
         constexpr uint32_t TEXT12_PRINT                   = 0x08041318u;
         constexpr uint32_t TEXT8_PRINT                    = 0x08041338u;
+        constexpr uint32_t PICKUP_CREATE_ITEM             = 0x08044054u;
         constexpr uint32_t SOUL_PICKUP_CREATE             = 0x0804459Cu;
+        constexpr uint32_t SOUL_PICKUP_CREATE_CONTAINER   = 0x08044980u;
         constexpr uint32_t PLAYER_REFRESH_EQUIPMENT_STATS = 0x0804AD9Cu;
         constexpr uint32_t TEXT_WINDOW_CLOSE              = 0x08067898u;
         constexpr uint32_t TEXT_WINDOW_BEGIN              = 0x08067934u;
         constexpr uint32_t TEXT_WINDOW_UPDATE             = 0x08067A04u;
         constexpr uint32_t ENEMY_DROP_REWARDS             = 0x080683BCu;
         constexpr uint32_t HIT_RESOLVE_DAMAGE             = 0x0806B7D8u;
+        constexpr uint32_t START_SONG                     = 0x080D73B8u;
+        constexpr uint32_t AUDIO_COMMAND                  = 0x080D744Cu;
+        constexpr uint32_t MPLAY_VOLUME_SET               = 0x080D773Cu;
         constexpr uint32_t PLAY_SONG                      = 0x080D7910u;
+        constexpr uint32_t RESET_AUDIO                    = 0x080D7984u;
+        constexpr uint32_t MULTI_SIO_SYNC_INIT            = 0x080D79E4u;
+        constexpr uint32_t MULTI_SIO_SYNC_MAIN            = 0x080D7A80u;
+        constexpr uint32_t MULTI_SIO_SYNC_SEND_SET        = 0x080D7B94u;
+        constexpr uint32_t MULTI_SIO_SYNC_RECV_CHECK      = 0x080D7BE4u;
+        constexpr uint32_t MULTI_SIO_SYNC_VSYNC           = 0x080D7CA0u;
+        constexpr uint32_t MULTI_SIO_SYNC_START           = 0x080D7E2Cu;
+        constexpr uint32_t MULTI_SIO_SYNC_STOP            = 0x080D7E44u;
+        constexpr uint32_t LINK_UPDATE_FRAME              = 0x080D7E94u;
+        constexpr uint32_t LINK_IS_CONNECTED              = 0x080D7F28u;
+        constexpr uint32_t LINK_IS_PEER_ACTIVE            = 0x080D7F48u;
+        constexpr uint32_t LINK_QUEUE_SEND_BYTES          = 0x080D8020u;
+        constexpr uint32_t LINK_COPY_RECEIVED_BYTES       = 0x080D8088u;
+        constexpr uint32_t MULTI_SIO_SYNC_GET_ID          = 0x080D80BCu;
     } // namespace Functions
 
 } // namespace cvaos_us

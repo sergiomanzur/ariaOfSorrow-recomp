@@ -117,27 +117,60 @@ def main() -> int:
     func_checks = {
         "Functions::BG_CMD_BUFFER_WRITE_STRING": "BgCmdBuffer_WriteString",
         "Functions::BG_CMD_BUFFER_WRITE_STRING_DUP": "BgCmdBuffer_WriteString_Duplicate",
+        "Functions::GAME_MODE_DEBUG_UPDATE": "GameModeDebugUpdate",
+        "Functions::GAME_MODE_DEBUG_EXIT_UPDATE": "GameModeDebugExitUpdate",
+        "Functions::GAME_MODE_SOUL_TRADE_MENU": "GameModeSoulTradeMenu",
+        "Functions::ROOM_ENTITY_SPAWN": "RoomEntity_Spawn",
+        "Functions::ROOM_ENTITY_SPAWN_VISIBLE_X": "RoomEntity_SpawnVisibleByX",
+        "Functions::ROOM_ENTITY_SPAWN_VISIBLE_Y": "RoomEntity_SpawnVisibleByY",
+        "Functions::ROOM_ENTITY_SPAWN_ON_SCROLL": "RoomEntity_SpawnOnScroll",
         "Functions::ROOM_TRANSITION_BEGIN": "RoomTransition_Begin",
         "Functions::ROOM_TRANSITION_UPDATE": "RoomTransition_Update",
         "Functions::ROOM_FADE_TRANSITION_UPDATE": "RoomFadeTransition_Update",
         "Functions::MAP_MARK_CURRENT_CELL": "Map_MarkCurrentCell",
+        "Functions::ROOM_JUMP_BEGIN": "RoomJump_Begin",
+        "Functions::ROOM_JUMP_UPDATE": "RoomJump_Update",
         "Functions::SCREEN_SHAKE_UPDATE": "ScreenShake_Update",
+        "Functions::ROOM_JUMP_SET_DESTINATION": "RoomJump_SetDestination",
         "Functions::MUSIC_UPDATE_ROOM": "Music_UpdateRoom",
         "Functions::PLAYER_APPLY_CONTACT_DAMAGE": "Player_ApplyContactDamage",
         "Functions::BLUE_SOUL_STOP_ALL": "BlueSoul_StopAll",
         "Functions::YELLOW_SOUL_RESTART": "YellowSoul_Restart",
         "Functions::YELLOW_SOUL_STOP": "YellowSoul_Stop",
         "Functions::PLAYER_APPLY_EARNED_LEVELS": "Player_ApplyEarnedLevels",
+        "Functions::GAME_MODE_DEBUG_TEST_MENU": "GameModeDebugTestMenuUpdate",
+        "Functions::GAME_MODE_DEBUG_ROOM": "GameModeDebugRoomUpdate",
+        "Functions::GAME_MODE_DEBUG_NESTED_MENU": "GameModeDebugNestedMenuUpdate",
+        "Functions::GAME_MODE_DEBUG_EVENT_MENU": "GameModeDebugEventMenuUpdate",
         "Functions::TEXT12_PRINT": "Text12_Print",
         "Functions::TEXT8_PRINT": "Text8_Print",
+        "Functions::PICKUP_CREATE_ITEM": "Pickup_CreateItem",
         "Functions::SOUL_PICKUP_CREATE": "SoulPickup_Create",
+        "Functions::SOUL_PICKUP_CREATE_CONTAINER": "SoulPickup_CreateContainer",
         "Functions::PLAYER_REFRESH_EQUIPMENT_STATS": "Player_RefreshEquipmentStats",
         "Functions::TEXT_WINDOW_CLOSE": "TextWindow_Close",
         "Functions::TEXT_WINDOW_BEGIN": "TextWindow_Begin",
         "Functions::TEXT_WINDOW_UPDATE": "TextWindow_Update",
         "Functions::ENEMY_DROP_REWARDS": "Enemy_DropRewards",
         "Functions::HIT_RESOLVE_DAMAGE": "Hit_ResolveDamage",
+        "Functions::START_SONG": "StartSong",
+        "Functions::AUDIO_COMMAND": "AudioCommand",
+        "Functions::MPLAY_VOLUME_SET": "MPlayVolumeSet",
         "Functions::PLAY_SONG": "PlaySong",
+        "Functions::RESET_AUDIO": "ResetAudio",
+        "Functions::MULTI_SIO_SYNC_INIT": "MultiSioSyncInitialize",
+        "Functions::MULTI_SIO_SYNC_MAIN": "MultiSioSyncMain",
+        "Functions::MULTI_SIO_SYNC_SEND_SET": "MultiSioSyncSendDataSet",
+        "Functions::MULTI_SIO_SYNC_RECV_CHECK": "MultiSioSyncRecvDataCheck",
+        "Functions::MULTI_SIO_SYNC_VSYNC": "MultiSioSyncVSync",
+        "Functions::MULTI_SIO_SYNC_START": "MultiSioSyncStart",
+        "Functions::MULTI_SIO_SYNC_STOP": "MultiSioSyncStop",
+        "Functions::LINK_UPDATE_FRAME": "Link_UpdateFrame",
+        "Functions::LINK_IS_CONNECTED": "Link_IsConnected",
+        "Functions::LINK_IS_PEER_ACTIVE": "Link_IsPeerActive",
+        "Functions::LINK_QUEUE_SEND_BYTES": "Link_QueueSendBytes",
+        "Functions::LINK_COPY_RECEIVED_BYTES": "Link_CopyReceivedBytes",
+        "Functions::MULTI_SIO_SYNC_GET_ID": "MultiSioSyncGetId",
     }
 
     for cpp_name, elf_name in func_checks.items():
@@ -155,14 +188,28 @@ def main() -> int:
         "Ewram::FRAME_COUNTER": "frameCounter",
         "Ewram::RANDOM_NUMBER": "randomNumber",
         "Ewram::GAME_MODE": "gameMode",
+        "Ewram::GAME_MODE_STAGE": "gameModeUpdateStage",
+        "Ewram::GAME_MODE_SUBSTAGE": "gameModeSubStage",
         "Ewram::SUB_MODE": "subMode",
         "Ewram::SUB_MODE_STEP": "subModeStep",
         "Ewram::CURRENT_SONG": "currentSong",
         "Ewram::CURRENT_AREA": "currentArea",
         "Ewram::CURRENT_ROOM": "currentRoom",
         "Ewram::MAP_CELLS": "mapCells",
+        "Ewram::ROOM_ENTITY_SPAWN": "roomEntitySpawn",
+        "Ewram::ROOM_JUMP_DEST": "roomJumpDestination",
+        "Ewram::ROOM_JUMP_CAM_X": "roomJumpCameraX",
+        "Ewram::ROOM_JUMP_CAM_Y": "roomJumpCameraY",
+        "Ewram::ROOM_JUMP_PLAYER_X": "roomJumpPlayerX",
+        "Ewram::ROOM_JUMP_PLAYER_Y": "roomJumpPlayerY",
+        "Ewram::CONVERSATION_TEXT": "conversationText",
+        "Ewram::INSERTED_TEXT_ADDR": "insertedTextAddress",
         "Ewram::TEXT_CHAR_TIMER": "textCharacterTimer",
         "Ewram::TEXT_CHAR_DELAY": "textCharacterDelay",
+        "Ewram::TEXT_WINDOW_PAUSE": "textWindowPause",
+        "Ewram::CONVERSATION_OFFSET": "conversationTextOffset",
+        "Ewram::INSERTED_TEXT_OFFSET": "insertedTextOffset",
+        "Ewram::TEXT_WINDOW_OPENING": "textWindowOpening",
         "Ewram::STATE_FLAGS": "stateFlags",
         "Ewram::LANGUAGE": "language",
         "Ewram::ENTITY_ARRAY": "entityData",
@@ -187,6 +234,14 @@ def main() -> int:
         "Ewram::BASE_STATS": "baseStats",
         "Ewram::CURRENT_EXP": "currentExperience",
         "Ewram::CURRENT_GOLD": "currentGold",
+        "Ewram::RED_SOUL_INV": "redSoulInventory",
+        "Ewram::BLUE_SOUL_INV": "blueSoulInventory",
+        "Ewram::YELLOW_SOUL_INV": "yellowSoulInventory",
+        "Ewram::ABILITY_SOUL_INV": "abilitySoulInventory",
+        "Ewram::SOUL_TRADE_PACKETS": "soulTradePackets",
+        "Ewram::DEBUG_MENU_WORK": "debugMenuWork",
+        "Ewram::DEBUG_EVENT_STATE": "debugEventMenuState",
+        "Ewram::DEBUG_EVENT_SUBSTAGE": "debugEventMenuSubStage",
     }
 
     for cpp_name, field_name in ewram_checks.items():
@@ -204,10 +259,13 @@ def main() -> int:
         "RomTables::ENEMY_DATA": "sEnemyData",
         "RomTables::ENEMY_NAME_TEXT_IDS": "sEnemyNameTextIds",
         "RomTables::MAP_CELL_ROOM_INFO": "sMapCellRoomInfo",
+        "RomTables::KEY_SOULS": "sKeySouls",
         "RomTables::WEAPON_INFO": "sWeaponInfo",
         "RomTables::ARMOR_INFO": "sArmorInfo",
         "RomTables::ITEM_NAME_TEXT_IDS": "sItemNameTextIds",
         "RomTables::TEXT_ENTRIES": "sTextEntries",
+        "RomTables::AREA_ROOM_TABLES": "sAreaRoomTables",
+        "RomTables::WARP_ROOM_ENTRIES": "sWarpRoomEntries",
     }
     for cpp_name, sym_name in rom_table_checks.items():
         if cpp_name not in cpp_consts:
@@ -221,17 +279,41 @@ def main() -> int:
                     f"ROM table mismatch {cpp_name}: header=0x{cpp_consts[cpp_name]:06X} != asm({sym_name})=0x{expected_file_off:06X}"
                 )
 
-    # 4. Verify IWRAM gDisplayRegisters against linker.ld
+    # 4. Verify IWRAM symbols against linker.ld and imported_data_symbols.tsv
     ld_text = LINKER_LD.read_text(encoding="utf-8")
-    m = re.search(r"\.\s*=\s*0x([0-9A-Fa-f]+);\s*gDisplayRegisters\s*=", ld_text)
-    if not m:
-        errors.append("Could not find gDisplayRegisters in linker.ld")
-    else:
-        ld_disp = int(m.group(1), 16)
-        if cpp_consts.get("Iwram::DISPLAY_REGISTERS") != ld_disp:
-            errors.append(
-                f"IWRAM mismatch Iwram::DISPLAY_REGISTERS: header=0x{cpp_consts.get('Iwram::DISPLAY_REGISTERS', 0):X} != linker.ld=0x{ld_disp:X}"
-            )
+    iwram_ld_checks = {
+        "Iwram::PLAYER_ATTACK_RECT": "gPlayerAttackRect",
+        "Iwram::PLAYER_HURT_RECT": "gPlayerHurtRect",
+        "Iwram::ENTITY_BOXES": "gEntityBoxes",
+        "Iwram::DISPLAY_REGISTERS": "gDisplayRegisters",
+        "Iwram::MULTI_SIO_SYNC_STATE": "sMultiSioSyncState",
+        "Iwram::LINK_FRAME_STATE": "sLinkFrameState",
+    }
+    for cpp_name, sym_name in iwram_ld_checks.items():
+        m = re.search(rf"\.\s*=\s*0x([0-9A-Fa-f]+);\s*{sym_name}\s*=", ld_text)
+        if not m:
+            errors.append(f"Could not find {sym_name} in linker.ld")
+        else:
+            ld_off = int(m.group(1), 16)
+            if cpp_consts.get(cpp_name) != ld_off:
+                errors.append(
+                    f"IWRAM mismatch {cpp_name}: header=0x{cpp_consts.get(cpp_name, 0):X} != linker.ld({sym_name})=0x{ld_off:X}"
+                )
+
+    iwram_tsv_checks = {
+        "Iwram::AUDIO_PAUSED": "gAudioPaused",
+        "Iwram::CURRENT_SONG": "gCurrentSong",
+        "Iwram::MPLAY_VOLUME": "gMPlayVolume",
+    }
+    for cpp_name, sym_name in iwram_tsv_checks.items():
+        if sym_name not in data_tsv:
+            errors.append(f"Missing IWRAM data symbol {sym_name} in {IMPORTED_DATA.name}")
+        else:
+            expected_off = data_tsv[sym_name] - 0x03000000
+            if cpp_consts.get(cpp_name) != expected_off:
+                errors.append(
+                    f"IWRAM mismatch {cpp_name}: header=0x{cpp_consts.get(cpp_name, 0):X} != elf({sym_name})=0x{expected_off:X}"
+                )
 
     # 5. Verify RNG guaranteed soul seed math (src/engine/core.c:160)
     seed = cpp_consts.get("cvaos_us::RNG_GUARANTEED_SOUL_SEED", 0)

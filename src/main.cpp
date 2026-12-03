@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <atomic>
 #include <cstdio>
+#include <cstring>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -7,9 +9,14 @@
 #include <filesystem>
 #include "core/rom_validator.hpp"
 #include "config/config_system.hpp"
+#include "audio/audio_system.hpp"
+#include "audio/sdl_audio_output.hpp"
 #include "gameplay/cheat_system.hpp"
 #include "gameplay/grant_system.hpp"
+#include "gameplay/practice_randomizer.hpp"
 #include "gameplay/qol_system.hpp"
+#include "mods/mod_manager.hpp"
+#include "net/soul_trade_net.hpp"
 #include "symbols/cvaos_symbols.hpp"
 #include "ui/settings_rows.hpp"
 #include "runtime.h"
@@ -22,14 +29,21 @@
 #endif
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "imgui.h"
+#include "ui/feature_overlay.hpp"
 #endif
 #endif
 
 #include <cmath>
 #include "graphics/adaptive_widescreen.hpp"
+#include "graphics/combat_overlay.hpp"
 #include "graphics/display_filters.hpp"
+#include "graphics/frame_interpolation.hpp"
+#include "graphics/hd_dialogue_parser.hpp"
 #include "graphics/hd_ui_system.hpp"
 #include "graphics/hd_background_system.hpp"
+#if defined(GBARECOMP_RUNTIME_UI)
+#include "graphics/combat_overlay_imgui.hpp"
+#endif
 
 // PPU widescreen-margin pillarbox policy & tilemap provider
 extern "C" int g_ws_pillarbox;
@@ -38,6 +52,8 @@ extern "C" int g_ws_pillarbox_right;
 extern "C" int (*g_ws_tilemap_provider)(int bg, int hw_x, int screen_y, uint16_t* out_entry);
 
 static std::vector<uint8_t> g_romBuffer;
+static std::vector<uint8_t> g_iwramSnapshot(0x2100, 0);
+static std::atomic<bool> g_windowFocused{true};
 static uint64_t g_currentFrameCount = 0;
 static uint8_t* g_activeEwram = nullptr;
 static size_t g_activeEwramSize = 0;
@@ -155,10 +171,39 @@ void AriaFunctionEntryHook(uint32_t entryPc) {
     }
 
     // Verified SoulPickup_Create (0x0804459C): resets pity counter when an enemy
-    // naturally drops a soul during Enemy_DropRewards.
-    if (entryPc == Functions::SOUL_PICKUP_CREATE && g_inEnemyDropRewards && g_lastDropEnemyId < RomTables::ENEMY_COUNT) {
-        aria::gameplay::QolSystem::Get().ResetPityCounter(g_lastDropEnemyId);
-        g_inEnemyDropRewards = false;
+    // naturally drops a soul during Enemy_DropRewards, and runs opt-in Randomizer.
+    if (entryPc == Functions::SOUL_PICKUP_CREATE) {
+        if (g_inEnemyDropRewards && g_lastDropEnemyId < RomTables::ENEMY_COUNT) {
+            aria::gameplay::QolSystem::Get().ResetPityCounter(g_lastDropEnemyId);
+            g_inEnemyDropRewards = false;
+        }
+        aria::gameplay::PracticeRandomizer::Get().OnSoulPickupCreate(g_cpu.R);
+    }
+
+    // Opt-in Seeded Randomizer hooks on RoomEntity_Spawn (0x0800F1FC) & Pickup_CreateItem (0x08044054)
+    if (entryPc == Functions::ROOM_ENTITY_SPAWN && g_activeEwram && g_activeEwramSize >= 0x20000) {
+        aria::gameplay::PracticeRandomizer::Get().OnRoomEntitySpawn(
+            g_cpu.R, g_activeEwram, g_activeEwramSize, g_romBuffer.data(), g_romBuffer.size());
+    } else if (entryPc == Functions::PICKUP_CREATE_ITEM) {
+        aria::gameplay::PracticeRandomizer::Get().OnPickupCreateItem(g_cpu.R);
+    }
+
+    // P6 Modding Engine function entry hook dispatch (inert when mods.enableMods == false)
+    aria::mods::ModManager::Get().DispatchFunctionEntry(
+        entryPc, g_cpu.R, g_activeEwram, g_activeEwramSize);
+
+    // Verified PlaySong(u16 cmd) (0x080D7910): P8 replacement OST & audio state hook
+    if (entryPc == Functions::PLAY_SONG) {
+        aria::audio::AudioSystem::Get().OnPlaySong(static_cast<uint16_t>(g_cpu.R[0] & 0xFFFFu));
+    }
+
+#if defined(GBARECOMP_RUNTIME_UI)
+    // Verified TextWindow_Begin / TextWindow_Close (0x08067934 / 0x08067898)
+    if (entryPc == Functions::TEXT_WINDOW_BEGIN) {
+        aria::graphics::HdUiSystem::Get().OnTextWindowBegin(
+            static_cast<int32_t>(g_cpu.R[0]), g_currentFrameCount);
+    } else if (entryPc == Functions::TEXT_WINDOW_CLOSE) {
+        aria::graphics::HdUiSystem::Get().OnTextWindowClose();
     }
 
     if ((entryPc == Functions::BG_CMD_BUFFER_WRITE_STRING ||
@@ -178,6 +223,7 @@ void AriaFunctionEntryHook(uint32_t entryPc) {
             aria::graphics::HdUiSystem::Get().OnWriteString(tileIndex, rowOffset, tileInfo, str, g_currentFrameCount);
         }
     }
+#endif
 }
 
 void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
@@ -202,6 +248,60 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
     // grant; this is where it lands.
     aria::gameplay::GrantSystem::Get().ApplyPending(ewram, ewramSize);
 
+    // P6 Modding Engine per-frame patches & hooks (strictly inert when disabled)
+    aria::mods::ModManager::Get().DispatchFrame(ewram, ewramSize, g_currentFrameCount);
+
+    // Practice Room/Boss Warper & Konami Developer Debug Menu launcher
+    aria::gameplay::PracticeRandomizer::Get().ApplyPending(
+        ewram, ewramSize, g_romBuffer.data(), g_romBuffer.size(),
+        [](aria::gameplay::DebugMenuKind kind) {
+            if (kind == aria::gameplay::DebugMenuKind::DebugRoom2229) return;
+            if (g_romBuffer.size() < RomTables::DEBUG_FONT_EXTRA + RomTables::DEBUG_FONT_EXTRA_SZ) return;
+            auto copyToBus = [](uint32_t dstAddr, const uint8_t* src, size_t len) {
+                for (size_t i = 0; i + 4 <= len; i += 4) {
+                    uint32_t w = 0;
+                    std::memcpy(&w, src + i, 4);
+                    bus_write_u32(dstAddr + static_cast<uint32_t>(i), w);
+                }
+            };
+            // Mirrors GameModeDebugExitUpdate stage 0 (game_modes.c:308-312) so
+            // text debug menus (Master/1967/2739/4531) render crisp text from any mode.
+            copyToBus(aria::symbols::PAL_BASE, g_romBuffer.data() + RomTables::DEBUG_PALETTE, RomTables::DEBUG_PALETTE_SIZE);
+            copyToBus(aria::symbols::VRAM_BASE + 0x6000u, g_romBuffer.data() + RomTables::DEBUG_FONT_TILES, RomTables::DEBUG_FONT_SIZE);
+            copyToBus(aria::symbols::VRAM_BASE + 0x8000u, g_romBuffer.data() + RomTables::DEBUG_FONT_EXTRA, RomTables::DEBUG_FONT_EXTRA_SZ);
+            for (uint32_t i = 0; i < 0x800u; i += 4) {
+                bus_write_u32(aria::symbols::VRAM_BASE + 0xE000u + i, 0);
+            }
+            bus_write_u16(aria::symbols::IWRAM_BASE + Iwram::UNK_03002CB0, 0x0100u); // DCNT_BG0
+            bus_write_u16(aria::symbols::IWRAM_BASE + Iwram::DISPLAY_REGISTERS, 0x1C00u); // bgCnt[0]
+            bus_write_u16(aria::symbols::IWRAM_BASE + Iwram::DISPLAY_BLDCNT, 0);
+            bus_write_u16(aria::symbols::IWRAM_BASE + Iwram::DISPLAY_BLDY, 0);
+        });
+
+    // 120/144+ Hz Sub-Frame Interpolation snapshot capture (60 Hz logic tick)
+    if (aria::graphics::FrameInterpolation::Get().IsEnabled()) {
+        aria::graphics::FrameInterpolation::Get().CaptureLogicTick(ewram, ewramSize);
+    }
+
+    // Online Soul Trade (TCP/LAN Multi-SIO Link Bridge + Direct Overlay Swap)
+    if (aria::config::ConfigSystem::Get().GetConfig().network.enableSoulTradeNet) {
+        aria::net::GuestLinkAccess linkAcc;
+        linkAcc.readIwram = [](uint32_t off, uint8_t* dst, size_t len) {
+            for (size_t i = 0; i < len; ++i) {
+                dst[i] = bus_read_u8(aria::symbols::IWRAM_BASE + off + static_cast<uint32_t>(i));
+            }
+        };
+        linkAcc.writeIwram = [](uint32_t off, const uint8_t* src, size_t len) {
+            for (size_t i = 0; i < len; ++i) {
+                bus_write_u8(aria::symbols::IWRAM_BASE + off + static_cast<uint32_t>(i), src[i]);
+            }
+        };
+        linkAcc.writeIo16 = [](uint32_t ioOff, uint16_t val) {
+            bus_write_u16(aria::symbols::IO_BASE + ioOff, val);
+        };
+        aria::net::SoulTradeNet::Get().SyncGuestFrame(linkAcc, ewram, ewramSize);
+    }
+
     auto& qol = aria::gameplay::QolSystem::Get();
     uint16_t bldY = bus_read_u16(ADDR_DISPLAY_BLDY);
     const uint16_t origBldY = bldY;
@@ -210,10 +310,60 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
         bus_write_u16(ADDR_DISPLAY_BLDY, bldY);
     }
 
+    // P8 Audio & Replacement Soundtrack sync (independent native BGM/SFX mixer
+    // and stereo WAV replacement streaming synchronized with gCurrentSong/gMPlayVolume)
+    {
+        aria::audio::GuestIwramAccess iwramAcc;
+        iwramAcc.read8 = [](uint32_t off) -> uint8_t {
+            return bus_read_u8(aria::symbols::IWRAM_BASE + off);
+        };
+        iwramAcc.read16 = [](uint32_t off) -> uint16_t {
+            return bus_read_u16(aria::symbols::IWRAM_BASE + off);
+        };
+        iwramAcc.write8 = [](uint32_t off, uint8_t v) {
+            bus_write_u8(aria::symbols::IWRAM_BASE + off, v);
+        };
+        auto& audioSys = aria::audio::AudioSystem::Get();
+        audioSys.SyncGuestAudio(iwramAcc, g_windowFocused.load(std::memory_order_relaxed));
+        aria::audio::SdlAudioOutput::Get().UpdatePlaybackState(audioSys.IsReplacementAudioActive());
+    }
+
+    const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+
+#if defined(GBARECOMP_RUNTIME_UI)
+    // True HD Dialogue state sync directly from guest EWRAM + ROM
+    if (cfg.graphics.hdFonts || cfg.graphics.hdDialogueBox) {
+        aria::graphics::HdUiSystem::Get().SyncDialogueFromGuest(
+            ewram, ewramSize, g_romBuffer.data(), g_romBuffer.size(), g_currentFrameCount);
+    }
+#endif
+
+    // Combat Overlay (Enemy HP bars / Weaknesses / Hitboxes): snapshot IWRAM
+    // hitbox region [0x01A48..0x020D8) only when at least one overlay is active.
+    const bool wantEnemyOverlay = cfg.gameplay.showEnemyHpBars;
+    const bool wantHitboxOverlay = cfg.developer.showHitboxes;
+    if (wantEnemyOverlay || wantHitboxOverlay) {
+        constexpr uint32_t kStart = Iwram::PLAYER_ATTACK_RECT; // 0x01A48
+        constexpr uint32_t kEnd = Iwram::ENTITY_BOXES +
+            static_cast<uint32_t>(Iwram::ENTITY_BOX_COUNT * Iwram::ENTITY_BOX_SIZE); // 0x020D8
+        if (g_iwramSnapshot.size() < kEnd) g_iwramSnapshot.resize(kEnd, 0);
+        for (uint32_t off = kStart; off < kEnd; off += 4) {
+            const uint32_t w = bus_read_u32(aria::symbols::IWRAM_BASE + off);
+            std::memcpy(g_iwramSnapshot.data() + off, &w, sizeof(w));
+        }
+        aria::graphics::CombatOverlay::Get().UpdateFromGuest(
+            ewram, ewramSize, g_iwramSnapshot.data(), g_iwramSnapshot.size(),
+            g_romBuffer.data(), g_romBuffer.size(),
+            wantEnemyOverlay, wantHitboxOverlay);
+    } else {
+        aria::graphics::CombatOverlay::Get().Clear();
+    }
+
 #if defined(GBARECOMP_RUNTIME_UI)
     // Check Keyboard Hotkeys
     static bool s_prevQKey = false;
     static bool s_prevMKey = false;
+    static bool s_prevHKey = false;
     const Uint8* ks = SDL_GetKeyboardState(nullptr);
     if (ks) {
         bool qKey = (ks[SDL_SCANCODE_Q] != 0);
@@ -224,9 +374,9 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
 
         bool mKey = (ks[SDL_SCANCODE_M] != 0);
         if (mKey && !s_prevMKey) {
-            auto cfg = qol.GetConfig();
-            cfg.transparentMiniMap = !cfg.transparentMiniMap;
-            qol.SetConfig(cfg);
+            auto gpCfg = qol.GetConfig();
+            gpCfg.transparentMiniMap = !gpCfg.transparentMiniMap;
+            qol.SetConfig(gpCfg);
         }
         s_prevMKey = mKey;
 
@@ -238,6 +388,23 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
             std::cout << "[INFO] HD Background " << (gcfg.hdBackgrounds ? "ENABLED" : "DISABLED") << "\n";
         }
         s_prevBKey = bKey;
+
+        bool hKey = (ks[SDL_SCANCODE_H] != 0);
+        if (hKey && !s_prevHKey) {
+            auto& dcfg = aria::config::ConfigSystem::Get().GetConfig().developer;
+            dcfg.showHitboxes = !dcfg.showHitboxes;
+            std::cout << "[INFO] Hitbox Viewer " << (dcfg.showHitboxes ? "ENABLED" : "DISABLED") << "\n";
+        }
+        s_prevHKey = hKey;
+
+        static bool s_prevF10Key = false;
+        bool f10Key = (ks[SDL_SCANCODE_F10] != 0);
+        if (f10Key && !s_prevF10Key) {
+            auto& dcfg = aria::config::ConfigSystem::Get().GetConfig().developer;
+            dcfg.showQuickOverlay = !dcfg.showQuickOverlay;
+            aria::ui::SaveAndPushConfig();
+        }
+        s_prevF10Key = f10Key;
     }
 
     // Check Controller Triggers (L2 / LT)
@@ -273,6 +440,9 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
 #if defined(GBARECOMP_RUNTIME_UI)
 void AriaImGuiOverlayRender() {
     auto& qol = aria::gameplay::QolSystem::Get();
+    g_windowFocused.store(
+        SDL_GetKeyboardFocus() != nullptr || SDL_GetMouseFocus() != nullptr,
+        std::memory_order_relaxed);
     ImGuiIO& io = ImGui::GetIO();
     float displayW = io.DisplaySize.x;
     float displayH = io.DisplaySize.y;
@@ -368,6 +538,32 @@ void AriaImGuiOverlayRender() {
                 } else {
                     ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "[Soul: 0/9 Uncollected]");
                 }
+                if (qol.GetConfig().showEnemyWeaknesses && !g_romBuffer.empty() &&
+                    enemyId < aria::symbols::cvaos_us::RomTables::ENEMY_COUNT) {
+                    using namespace aria::symbols::cvaos_us;
+                    const size_t tplOff = RomTables::ENEMY_DATA +
+                        static_cast<size_t>(enemyId) * RomTables::ENEMY_ENTRY_SIZE;
+                    if (tplOff + RomTables::ENEMY_ENTRY_SIZE <= g_romBuffer.size()) {
+                        uint16_t weakMask = 0, resMask = 0;
+                        std::memcpy(&weakMask, g_romBuffer.data() + tplOff + EnemyTemplateOffsets::WEAKNESS, 2);
+                        std::memcpy(&resMask, g_romBuffer.data() + tplOff + EnemyTemplateOffsets::RESIST, 2);
+                        const auto weaks = aria::graphics::CombatOverlay::FormatAttributeTags(weakMask);
+                        const auto resists = aria::graphics::CombatOverlay::FormatAttributeTags(resMask);
+                        if (!weaks.empty() || !resists.empty()) {
+                            std::string line;
+                            if (!weaks.empty()) {
+                                line += "Weak:";
+                                for (const auto& t : weaks) { line += ' '; line += t.shortCode; }
+                            }
+                            if (!resists.empty()) {
+                                if (!line.empty()) line += "  |  ";
+                                line += "Res:";
+                                for (const auto& t : resists) { line += ' '; line += t.shortCode; }
+                            }
+                            ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.55f, 1.0f), "%s", line.c_str());
+                        }
+                    }
+                }
             } else {
                 int loadout = qol.GetActiveLoadoutIndex() + 1;
                 ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.9f, 1.0f), "Loadout Preset %d [Q / L2 to Swap]", loadout);
@@ -376,7 +572,7 @@ void AriaImGuiOverlayRender() {
         ImGui::End();
     }
 
-    // 4. Authentic Physical Display Filter & HD Vector Typography
+    // 4. Authentic Physical Display Filter, Combat Overlays & HD Vector Typography
     auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
     int baseW = (cfg.display.aspectRatio == aria::config::AspectRatioMode::Widescreen_16_9) ? kView16x9Width : 240;
     int baseH = 160;
@@ -397,10 +593,22 @@ void AriaImGuiOverlayRender() {
             fgDrawList, vpX, vpY, vpW, vpH, cfg.display.displayFilter, baseW, baseH);
     }
 
-    if (cfg.graphics.hdFonts) {
-        aria::graphics::HdUiSystem::Get().RenderOverlay(
-            fgDrawList, vpX, vpY, vpW, vpH, baseW, baseH, g_currentFrameCount);
+    if (cfg.gameplay.showEnemyHpBars || cfg.developer.showHitboxes) {
+        aria::graphics::RenderCombatOverlayImGui(
+            fgDrawList, vpX, vpY, vpW, vpH, baseW, baseH,
+            cfg.gameplay.showEnemyHpBars,
+            cfg.gameplay.showEnemyWeaknesses,
+            cfg.developer.showHitboxes);
     }
+
+    if (cfg.graphics.hdFonts || cfg.graphics.hdDialogueBox) {
+        aria::graphics::HdUiSystem::Get().RenderOverlay(
+            fgDrawList, vpX, vpY, vpW, vpH, baseW, baseH, g_currentFrameCount,
+            cfg.graphics.hdFonts, cfg.graphics.hdDialogueBox);
+    }
+
+    // 5. Interactive Quick Feature & Modernization Overlay Menu [F10]
+    aria::ui::RenderFeatureOverlayMenu(g_activeEwram, g_activeEwramSize);
 }
 #endif
 } // namespace
@@ -719,6 +927,176 @@ bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
         return true;
     }
 
+    if (contains("\"audio_status\"")) {
+        const auto snap = aria::audio::AudioSystem::Get().GetStatusSnapshot();
+        auto jsonEsc = [](const std::string& s) {
+            std::string r;
+            r.reserve(s.size());
+            for (char c : s) {
+                if (c == '"' || c == '\\') r.push_back('\\');
+                if (static_cast<unsigned char>(c) >= 0x20) r.push_back(c);
+            }
+            return r;
+        };
+        char buf[512];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"mode\":%d,\"song_id\":%d,\"bgm_player\":%d,"
+            "\"paused\":%s,\"replacement_playing\":%s,\"pack_tracks\":%zu,"
+            "\"pack\":\"%s\",\"title\":\"%s\"}",
+            static_cast<int>(snap.mode), snap.currentSongId, snap.bgmPlayerIndex,
+            snap.guestPaused ? "true" : "false",
+            snap.replacementPlaying ? "true" : "false",
+            snap.loadedPackTrackCount,
+            jsonEsc(snap.activePackName).c_str(),
+            jsonEsc(snap.activeTrackTitle).c_str());
+        out = buf;
+        return true;
+    }
+
+    if (contains("\"dialogue_state\"")) {
+        aria::graphics::DialogueSnapshot dlg;
+        if (g_activeEwram && g_activeEwramSize >= 0x20000 && !g_romBuffer.empty()) {
+            aria::graphics::HdDialogueParser::ExtractFromGuest(
+                g_activeEwram, g_activeEwramSize, g_romBuffer.data(), g_romBuffer.size(), dlg);
+        }
+        auto jsonEsc = [](const std::string& s) {
+            std::string r;
+            r.reserve(s.size());
+            for (char c : s) {
+                if (c == '\n') { r += "\\n"; continue; }
+                if (c == '"' || c == '\\') r.push_back('\\');
+                if (static_cast<unsigned char>(c) >= 0x20) r.push_back(c);
+            }
+            return r;
+        };
+        out = "{\"ok\":true,\"active\":" + std::string(dlg.active ? "true" : "false") +
+              ",\"waiting\":" + std::string(dlg.waitingForInput ? "true" : "false") +
+              ",\"opening\":" + std::to_string(dlg.openingAmount) +
+              ",\"speaker\":\"" + jsonEsc(dlg.speakerName) +
+              "\",\"text\":\"" + jsonEsc(dlg.plainText) + "\"}";
+        return true;
+    }
+
+    if (contains("\"combat_overlay\"")) {
+        using namespace aria::symbols::cvaos_us;
+        aria::graphics::CombatOverlaySnapshot snap;
+        if (g_activeEwram && g_activeEwramSize >= 0x20000) {
+            constexpr uint32_t kStart = Iwram::PLAYER_ATTACK_RECT;
+            constexpr uint32_t kEnd = Iwram::ENTITY_BOXES +
+                static_cast<uint32_t>(Iwram::ENTITY_BOX_COUNT * Iwram::ENTITY_BOX_SIZE);
+            std::vector<uint8_t> iwramCopy(kEnd, 0);
+            for (uint32_t off = kStart; off < kEnd; off += 4) {
+                const uint32_t w = bus_read_u32(aria::symbols::IWRAM_BASE + off);
+                std::memcpy(iwramCopy.data() + off, &w, sizeof(w));
+            }
+            aria::graphics::CombatOverlay::ExtractSnapshot(
+                g_activeEwram, g_activeEwramSize, iwramCopy.data(), iwramCopy.size(),
+                g_romBuffer.data(), g_romBuffer.size(), true, true, snap);
+        }
+        char buf[160];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"valid\":%s,\"enemy_count\":%zu,\"hitbox_count\":%zu}",
+            snap.valid ? "true" : "false", snap.enemies.size(), snap.hitboxes.size());
+        out = buf;
+        return true;
+    }
+
+    if (contains("\"mod_status\"")) {
+        const auto s = aria::mods::ModManager::Get().GetStatus();
+        char buf[256];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"enabled\":%s,\"discovered\":%zu,\"active\":%zu,\"errors\":%zu,\"hooks\":%zu}",
+            s.enabled ? "true" : "false", s.discoveredCount, s.activeCount, s.errorCount,
+            s.registeredFunctionHooks + s.registeredFrameHooks);
+        out = buf;
+        return true;
+    }
+
+    if (contains("\"practice_status\"")) {
+        const auto s = aria::gameplay::PracticeRandomizer::Get().GetStatus();
+        char buf[320];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"practice\":%s,\"debug_menus\":%s,\"randomizer\":%s,\"seed\":%u,"
+            "\"warps\":%llu,\"debug_launches\":%llu,\"rand_enemies\":%llu,\"rand_souls\":%llu,\"rand_items\":%llu}",
+            s.practiceEnabled ? "true" : "false",
+            s.debugMenusEnabled ? "true" : "false",
+            s.randomizerEnabled ? "true" : "false",
+            s.randomizerSeed,
+            static_cast<unsigned long long>(s.warpsExecuted),
+            static_cast<unsigned long long>(s.debugMenusLaunched),
+            static_cast<unsigned long long>(s.enemiesRandomized),
+            static_cast<unsigned long long>(s.soulsRandomized),
+            static_cast<unsigned long long>(s.itemsRandomized));
+        out = buf;
+        return true;
+    }
+
+    if (contains("\"warp_preset\"")) {
+        auto& pCfg = aria::config::ConfigSystem::Get().GetConfig().practice;
+        pCfg.enablePracticeTools = true;
+        aria::gameplay::PracticeRandomizer::Get().SetPracticeConfig(pCfg);
+        size_t idx = 0;
+        const auto pos = req.find("\"index\"");
+        if (pos != std::string_view::npos) {
+            const auto colon = req.find(':', pos);
+            if (colon != std::string_view::npos) {
+                idx = static_cast<size_t>(std::strtoul(req.data() + colon + 1, nullptr, 10));
+            }
+        }
+        const bool ok = aria::gameplay::PracticeRandomizer::Get().RequestPresetWarp(idx, true);
+        out = ok ? "{\"ok\":true,\"queued\":true}" : "{\"ok\":false,\"queued\":false}";
+        return true;
+    }
+
+    if (contains("\"debug_menu\"")) {
+        auto& pCfg = aria::config::ConfigSystem::Get().GetConfig().practice;
+        pCfg.enableDebugMenus = true;
+        aria::gameplay::PracticeRandomizer::Get().SetPracticeConfig(pCfg);
+        int kind = 0;
+        const auto pos = req.find("\"kind\"");
+        if (pos != std::string_view::npos) {
+            const auto colon = req.find(':', pos);
+            if (colon != std::string_view::npos) {
+                kind = std::clamp(static_cast<int>(std::strtol(req.data() + colon + 1, nullptr, 10)), 0, 5);
+            }
+        }
+        const bool ok = aria::gameplay::PracticeRandomizer::Get().RequestDebugMenu(
+            static_cast<aria::gameplay::DebugMenuKind>(kind));
+        out = ok ? "{\"ok\":true,\"queued\":true}" : "{\"ok\":false,\"queued\":false}";
+        return true;
+    }
+
+    if (contains("\"interp_status\"")) {
+        if (contains("\"enable\":true") || contains("\"enable\": true")) {
+            auto& dCfg = aria::config::ConfigSystem::Get().GetConfig().display;
+            dCfg.frameInterpolation = true;
+            if (dCfg.targetRefreshRate <= 60) dCfg.targetRefreshRate = 120;
+            aria::graphics::FrameInterpolation::Get().SetEnabled(true, dCfg.targetRefreshRate);
+        }
+        const auto s = aria::graphics::FrameInterpolation::Get().GetStatus();
+        char buf[256];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"enabled\":%s,\"hz\":%d,\"alpha\":%.3f,\"tracked\":%zu,\"moving\":%zu,\"ticks\":%llu}",
+            s.enabled ? "true" : "false", s.targetRefreshRate, s.currentAlpha,
+            s.trackedActiveEntities, s.movingEntities,
+            static_cast<unsigned long long>(s.ticksCaptured));
+        out = buf;
+        return true;
+    }
+
+    if (contains("\"soul_trade_status\"")) {
+        const auto s = aria::net::SoulTradeNet::Get().GetStatus();
+        char buf[256];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"enabled\":%s,\"is_host\":%s,\"state\":%d,\"port\":%u,\"sent\":%llu,\"recv\":%llu}",
+            s.enabled ? "true" : "false", s.isHost ? "true" : "false",
+            static_cast<int>(s.state), static_cast<unsigned>(s.port),
+            static_cast<unsigned long long>(s.packetsSent),
+            static_cast<unsigned long long>(s.packetsReceived));
+        out = buf;
+        return true;
+    }
+
     return false;
 }
 } // namespace
@@ -1028,8 +1406,39 @@ int main(int argc, char* argv[]) {
             romFile.read(reinterpret_cast<char*>(g_romBuffer.data()), sz);
             aria::graphics::AdaptiveWidescreen::Get().SetRomData(g_romBuffer.data(), g_romBuffer.size());
             aria::gameplay::QolSystem::Get().SetRomData(g_romBuffer.data(), g_romBuffer.size());
+            aria::audio::AudioSystem::Get().SetRomData(g_romBuffer.data(), g_romBuffer.size());
         }
     }
+
+    // Initialize P6 Modding Engine (scan mods/ before P8 audio so mod audio overlays apply)
+    {
+        auto& modMgr = aria::mods::ModManager::Get();
+        const auto& modCfg = configSystem.GetConfig().mods;
+        modMgr.SetConfig(modCfg);
+        std::filesystem::path modsDir(modCfg.modsDirectory);
+        if (modsDir.is_relative()) {
+            const std::filesystem::path anchored = exeDir / modsDir;
+            if (std::filesystem::exists(anchored)) {
+                modsDir = anchored;
+            }
+        }
+        modMgr.ScanAndLoad(modsDir);
+    }
+
+    // Initialize P8 Audio & Replacement Soundtrack Engine (WAV / OGG / FLAC + P6 mod overlays)
+    {
+        auto& audioSys = aria::audio::AudioSystem::Get();
+        audioSys.SetSearchDirs({exeDir.string(), std::filesystem::current_path().string()});
+        audioSys.SetConfig(configSystem.GetConfig().audio);
+    }
+
+    // Initialize Practice Warper, Debug Menus, Seeded Randomizer, 120/144+ Hz Interpolation, and Soul Trade Net
+    aria::gameplay::PracticeRandomizer::Get().SetPracticeConfig(configSystem.GetConfig().practice);
+    aria::gameplay::PracticeRandomizer::Get().SetRandomizerConfig(configSystem.GetConfig().randomizer);
+    aria::graphics::FrameInterpolation::Get().SetEnabled(
+        configSystem.GetConfig().display.frameInterpolation,
+        configSystem.GetConfig().display.targetRefreshRate);
+    aria::net::SoulTradeNet::Get().SetConfig(configSystem.GetConfig().network);
 
     g_ws_tilemap_provider = &AriaTilemapProviderCallback;
     g_runtime_fn_entry_hook = AriaFunctionEntryHook;
@@ -1047,6 +1456,8 @@ int main(int argc, char* argv[]) {
     opts.ui_set = aria::ui::AriaUiSet;
     opts.ui_action = aria::ui::AriaUiAction;
     opts.ui_enabled = aria::ui::AriaUiEnabled;
+    opts.ui_get_text = aria::ui::AriaUiGetText;
+    opts.ui_set_text = aria::ui::AriaUiSetText;
 #endif
 
     // Build argument list for GBARecomp
@@ -1091,5 +1502,8 @@ int main(int argc, char* argv[]) {
         cArgs.push_back(s.data());
     }
 
-    return gbarecomp::run_game(static_cast<int>(cArgs.size()), cArgs.data(), opts);
+    const int exitCode = gbarecomp::run_game(static_cast<int>(cArgs.size()), cArgs.data(), opts);
+    aria::net::SoulTradeNet::Get().Disconnect();
+    aria::audio::SdlAudioOutput::Get().Shutdown();
+    return exitCode;
 }

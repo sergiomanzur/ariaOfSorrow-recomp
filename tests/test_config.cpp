@@ -1,5 +1,7 @@
+#undef NDEBUG
 #include <iostream>
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include "../src/config/config_system.hpp"
 
@@ -7,9 +9,23 @@ void TestDefaultConfig() {
     auto& cfg = aria::config::ConfigSystem::Get();
     cfg.ResetToDefaults();
 
-    assert(cfg.GetConfig().display.windowWidth == 1280);
-    assert(cfg.GetConfig().display.windowHeight == 720);
+    assert(cfg.GetConfig().display.windowWidth == 960);
+    assert(cfg.GetConfig().display.windowHeight == 640);
     assert(cfg.GetConfig().display.vsync == true);
+    assert(cfg.GetConfig().audio.mode == aria::config::AudioMode::Authentic);
+    assert(cfg.GetConfig().audio.musicVolume == 1.0f);
+    assert(cfg.GetConfig().audio.sfxVolume == 1.0f);
+    assert(cfg.GetConfig().audio.replacementMusicPack == "default_ost");
+    assert(cfg.GetConfig().gameplay.showEnemyHpBars == false);
+    assert(cfg.GetConfig().gameplay.showEnemyWeaknesses == false);
+    assert(cfg.GetConfig().developer.showHitboxes == false);
+    assert(cfg.GetConfig().developer.showQuickOverlay == false);
+    assert(cfg.GetConfig().audio.enableCompressedAudio == true);
+    assert(cfg.GetConfig().mods.enableMods == false);
+    assert(cfg.GetConfig().practice.enablePracticeTools == false);
+    assert(cfg.GetConfig().practice.enableDebugMenus == false);
+    assert(cfg.GetConfig().randomizer.enableRandomizer == false);
+    assert(cfg.GetConfig().network.enableSoulTradeNet == false);
     assert(cfg.GetConfig().rewind.enableRewind == true);
     assert(cfg.GetConfig().rewind.bufferDurationSeconds == 10);
     assert(cfg.GetConfig().cheats.enableCheats == false);
@@ -21,13 +37,35 @@ void TestConfigSaveLoadRoundtrip() {
     auto& cfg = aria::config::ConfigSystem::Get();
     cfg.ResetToDefaults();
 
-    // Modify some values
+    // Modify values across Display, Audio, Gameplay, and Developer sections
     cfg.GetConfig().display.windowWidth = 1920;
     cfg.GetConfig().display.windowHeight = 1080;
     cfg.GetConfig().display.targetRefreshRate = 144;
     cfg.GetConfig().display.frameInterpolation = true;
+    cfg.GetConfig().audio.mode = aria::config::AudioMode::Replacement;
+    cfg.GetConfig().audio.musicVolume = 0.65f;
+    cfg.GetConfig().audio.sfxVolume = 0.9f;
+    cfg.GetConfig().audio.replacementMusicPack = "orchestral_ost";
+    cfg.GetConfig().audio.enableCompressedAudio = false;
     cfg.GetConfig().gameplay.fastText = true;
     cfg.GetConfig().gameplay.soulDropMultiplier = 2.5f;
+    cfg.GetConfig().gameplay.showEnemyHpBars = true;
+    cfg.GetConfig().gameplay.showEnemyWeaknesses = true;
+    cfg.GetConfig().developer.showHitboxes = true;
+    cfg.GetConfig().developer.showQuickOverlay = true;
+    cfg.GetConfig().mods.enableMods = true;
+    cfg.GetConfig().mods.modsDirectory = "custom_mods";
+    cfg.GetConfig().mods.modEnabledOverrides["hd_pack"] = true;
+    cfg.GetConfig().practice.enablePracticeTools = true;
+    cfg.GetConfig().practice.enableDebugMenus = true;
+    cfg.GetConfig().practice.selectedWarpPreset = 11;
+    cfg.GetConfig().randomizer.enableRandomizer = true;
+    cfg.GetConfig().randomizer.seed = 987654321u;
+    cfg.GetConfig().randomizer.randomizeEnemies = false;
+    cfg.GetConfig().network.enableSoulTradeNet = true;
+    cfg.GetConfig().network.isHost = false;
+    cfg.GetConfig().network.hostAddress = "192.168.1.50";
+    cfg.GetConfig().network.port = 19999;
 
     const std::string tempFile = "test_config_temp.ini";
     bool saved = cfg.SaveToFile(tempFile);
@@ -35,7 +73,8 @@ void TestConfigSaveLoadRoundtrip() {
 
     // Reset and reload
     cfg.ResetToDefaults();
-    assert(cfg.GetConfig().display.windowWidth == 1280);
+    assert(cfg.GetConfig().display.windowWidth == 960);
+    assert(cfg.GetConfig().developer.showHitboxes == false);
 
     bool loaded = cfg.LoadFromFile(tempFile);
     assert(loaded);
@@ -44,8 +83,30 @@ void TestConfigSaveLoadRoundtrip() {
     assert(cfg.GetConfig().display.windowHeight == 1080);
     assert(cfg.GetConfig().display.targetRefreshRate == 144);
     assert(cfg.GetConfig().display.frameInterpolation == true);
+    assert(cfg.GetConfig().audio.mode == aria::config::AudioMode::Replacement);
+    assert(std::fabs(cfg.GetConfig().audio.musicVolume - 0.65f) < 0.001f);
+    assert(std::fabs(cfg.GetConfig().audio.sfxVolume - 0.9f) < 0.001f);
+    assert(cfg.GetConfig().audio.replacementMusicPack == "orchestral_ost");
+    assert(cfg.GetConfig().audio.enableCompressedAudio == false);
     assert(cfg.GetConfig().gameplay.fastText == true);
     assert(cfg.GetConfig().gameplay.soulDropMultiplier == 2.5f);
+    assert(cfg.GetConfig().gameplay.showEnemyHpBars == true);
+    assert(cfg.GetConfig().gameplay.showEnemyWeaknesses == true);
+    assert(cfg.GetConfig().developer.showHitboxes == true);
+    assert(cfg.GetConfig().developer.showQuickOverlay == true);
+    assert(cfg.GetConfig().mods.enableMods == true);
+    assert(cfg.GetConfig().mods.modsDirectory == "custom_mods");
+    assert(cfg.GetConfig().mods.modEnabledOverrides.at("hd_pack") == true);
+    assert(cfg.GetConfig().practice.enablePracticeTools == true);
+    assert(cfg.GetConfig().practice.enableDebugMenus == true);
+    assert(cfg.GetConfig().practice.selectedWarpPreset == 11);
+    assert(cfg.GetConfig().randomizer.enableRandomizer == true);
+    assert(cfg.GetConfig().randomizer.seed == 987654321u);
+    assert(cfg.GetConfig().randomizer.randomizeEnemies == false);
+    assert(cfg.GetConfig().network.enableSoulTradeNet == true);
+    assert(cfg.GetConfig().network.isHost == false);
+    assert(cfg.GetConfig().network.hostAddress == "192.168.1.50");
+    assert(cfg.GetConfig().network.port == 19999);
 
     std::remove(tempFile.c_str());
     std::cout << "[PASS] TestConfigSaveLoadRoundtrip\n";

@@ -14,9 +14,9 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 | **P3** | **Save States & Deterministic 10s Rewind** | 🟢 Complete |
 | **P4** | **Adaptive Widescreen & High-Refresh Interpolation** | 🟢 Complete |
 | **P5** | **Game-Aware Cheats & Quality-of-Life Enhancements** | 🟢 Complete |
-| **P6** | **Modding Engine & Mod Manifests** | 🟡 In Progress |
+| **P6** | **Modding Engine & Mod Manifests** | 🟢 Complete |
 | **P7** | **Modular HD Graphics Replacement Pipeline** | ⚪ Pending |
-| **P8** | **Enhanced Audio & Replacement Soundtrack Packs** | ⚪ Pending |
+| **P8** | **Enhanced Audio & Replacement Soundtrack Packs** | 🟢 Complete |
 | **P9** | **Steam Deck Optimization, Achievements & Polish** | ⚪ Pending |
 | **P10**| **Android ARM64 Architecture & Touch Overlay** | 🟢 Complete |
 
@@ -65,7 +65,8 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 - [x] Add GBA color correction filters and gamma modes.
 - [x] Implement True Adaptive Widescreen (`adaptive_widescreen.cpp`): dynamic horizontal room camera expansion via `cvaos` room boundary decoding (`bgInfo[1]`, `pBgMetadata`, metatiles), revealing additional room geometry seamlessly on multi-screen rooms with automatic fallback to 240×160 pillarbox for single-screen rooms, boss arenas, door transitions, and cutscenes.
 - [x] Implement Authentic Display Filters (`display_filters.cpp`): Whole-integer scaling (1×–5×), GBA LCD subpixel grid, AGS-001 frontlit simulation, AGS-101 backlit simulation, and CRT aperture grille scanline filters.
-- [x] Implement HD UI & Vectorized Typography (`hd_ui_system.cpp`): Hook dialogue and menu string output (`BgCmdBuffer_WriteString` at `0x0800125C` & `0x0800148C`) to render crisp, high-resolution vector text overlays with translucent dialog boxes while preserving original sprite portraits.
+- [x] Implement HD UI & Vectorized Typography (`hd_ui_system.cpp`, `hd_dialogue_parser.cpp`): Hook `TextWindow_Begin`/`TextWindow_Close` and decode live `gameState.conversationText` / `sTextEntries` streams (speaker nameplates, color spans, nested entries, EN/FR/DE Latin-1 accents) plus `BgCmdBuffer_WriteString` overlays to render crisp vector typography while keeping original character sprite portraits unobstructed.
+- [x] Implement 120/144/240+ Hz Sub-Frame Interpolation (`frame_interpolation.cpp`): captures exact 16.16 fixed-point `entityData[0..0xCF]` positions and `bgInfo[0..3]` camera scroll on every 59.73 Hz logic tick with automatic room/mode/respawn/teleport discontinuity snapping, feeding smooth sub-pixel coordinates to live combat overlays and configurable via both Esc Settings and the `F10` Quick Feature Overlay.
 - [x] Audited Adaptive Widescreen & HD Background systems against `LoadsOfBytes/cvaos-decomp`: fixed per-layer `bgInfo[bg]` / `sharedBgTileCache` / `metadata->tileData` lookups, eliminated EWRAM map-grid read bug (`0x000C4`), and gated widescreen/HD sky on verified `gameState.subMode` and `gameState.stateFlags`.
 
 ### P5 — Game-Aware Cheats & Quality-of-Life Subsystems
@@ -77,16 +78,20 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
   - **Soul Drop Pity Counter**: Deterministic dry-kill tracking guaranteeing a soul drop on the configured threshold kill.
   - **Transparent Mini-Map HUD**: Real-time non-intrusive castle map overlay with configurable opacity and player blip (`M` key toggle).
   - **Enemy Soul Indicators**: Real-time HUD badge displaying enemy soul possession count (`1/9` or `0/9 Uncollected`).
+  - **Floating Enemy HP Bars & Elemental Weaknesses** (`combat_overlay.cpp`): Live per-enemy HP bars anchored via `gEntityBoxes`, soul indicators, and verified elemental weakness (`+0x1A`) / resistance (`+0x1C`) badges (`SLH/FIR/ICE/LIT/DRK/HLY/PSN/CRS/STN`).
+  - **Real-Time Hitbox & Hurtbox Viewer** (`combat_overlay.cpp`, `H` hotkey): Frame-exact overlay reading IWRAM `gPlayerAttackRect`, `gPlayerHurtRect`, and `gEntityBoxes[0xD0]`.
   - **Fast Room Transitions**: Bypasses 16-frame screen fade waits for instant, fluid castle traversal.
   - **Fast Text & Fast-Forward**: Instant typewriter display and turbo cutscene progression.
-  - **In-Game Settings Menu Integration**: 9 toggleable options exposed in the `Gameplay` section of the Esc overlay menu and saved to `aria_config.ini`.
+  - **Practice / Speedrun Warper, Konami Developer Debug Menus & Seeded In-Process Randomizer** (`practice_randomizer.cpp`): Live Boss/Area Warper via `RoomJump_SetDestination` + `sAreaRoomTables` (22 verified presets), unlocked hidden Konami developer modes (`1967`/`2229`/`2739`/`4531` + Master Debug + Stage Select with automatic debug font/palette upload), and a zero-ROM-patching deterministic seeded Enemy / Soul Drop / Item Randomizer (`RoomEntity_Spawn`, `SoulPickup_Create`, `Pickup_CreateItem`) with safe progression logic.
+  - **Online Soul Trade over TCP/LAN** (`soul_trade_net.cpp`): Cross-platform non-blocking TCP Host/Client bridge syncing GBA Multi-SIO link state (`sMultiSioSyncState`, `sLinkFrameState`, `REG_SIOCNT`) plus direct overlay soul exchange with `sKeySouls` enforcement and atomic 4-bit inventory nibble swaps.
+  - **In-Game Settings & Interactive Overlay Menu (`F10`)** (`settings_rows.cpp`, `feature_overlay.cpp`): Every modernization feature has synchronized on/off toggles in both the Esc Settings Menu and the tabbed `F10` Quick Feature Overlay, persisted to `aria_config.ini`.
 - [x] Audited Cheats, Grants & QoL subsystems against `LoadsOfBytes/cvaos-decomp`: fixed One-Hit Kill (`+0x34` HP, slots `0x1B..0x48`, `sEnemyData` validation, Bat ID 0), Fast Room Transitions (`gDisplayRegisters.bldY`), Fast Text (`textCharacterTimer`/`Delay`), Guaranteed Soul Drop RNG seed (`0x56F08600`), natural-drop pity reset (`SoulPickup_Create`), Loadout stat/yellow-soul refresh (`sWeaponInfo`/`sArmorInfo`), full 2-half Mini-Map with save/warp rooms (`sMapCellRoomInfo`), and ROM-decoded localized bestiary names (`sEnemyNameTextIds`/`sTextEntries`).
 
 ### P6 — Modding Subsystem
-- [ ] Implement mod manifest format (`mod.json`) with dependencies and versioning.
-- [ ] Implement mod asset override virtual filesystem.
-- [ ] Implement safe hook dispatch for game event callbacks.
-- [ ] Add mod state serialization for save states.
+- [x] Implement mod manifest format (`mod.json`) with SemVer versioning, dependencies, priority, and declarative EWRAM patches (`src/mods/mod_manager.cpp`).
+- [x] Implement mod asset override virtual filesystem (VFS) with priority layering, path-traversal protection, and P8 audio overlay directory integration.
+- [x] Implement safe hook dispatch for verified `cvaos-decomp` function entries and per-frame callbacks (strictly inert when disabled).
+- [x] Add CRC32-validated atomic mod state serialization and rollback for save states and deterministic rewind (`AMOD` binary envelope).
 
 ### P7 — HD Asset Replacement Pipeline
 - [ ] Build automated ROM asset extractor and hash database generator.
@@ -94,9 +99,9 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 - [ ] Support modular HD packs with custom atlas alignment and pivot preservation.
 
 ### P8 — Enhanced Audio & Replacement Soundtracks
-- [ ] Implement host-side audio mixer with high-quality cubic/sinc interpolation.
-- [ ] Build replacement soundtrack engine supporting high-fidelity FLAC/OGG tracks with loop point metadata.
-- [ ] Provide independent volume channels for Master, BGM, and SFX.
+- [x] Implement host-side audio mixer with high-quality Catmull-Rom cubic interpolation (`src/audio/audio_system.cpp`, `src/audio/sdl_audio_output.cpp`).
+- [x] Build replacement soundtrack engine supporting stereo WAV (8/16/24/32-bit PCM & 32-bit float), Ogg Vorbis (`stb_vorbis`), and FLAC (`dr_flac`) packs (`src/audio/audio_decoders.cpp`) with RIFF `smpl`, Vorbis comment `LOOPSTART`/`LOOPLENGTH`/`LOOPEND`, and `pack.ini` loop point metadata across all 46 `constants/songs.h` BGM tracks, synced with `PlaySong`/`gCurrentSong`/`gMPlayVolume` fades, P6 mod audio overlays, and savestate loads.
+- [x] Provide independent volume channels for Master, BGM, and SFX (per-player `gMPlayTrack_0..7` scaling, muting only native GBA BGM while preserving all GBA SFX during replacement playback).
 
 ### P9 — Polish, Accessibility & Steam Deck Optimization
 - [ ] Steam Deck controller profiles and UI font scaling.

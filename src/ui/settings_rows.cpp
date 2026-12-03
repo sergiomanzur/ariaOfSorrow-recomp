@@ -1,12 +1,18 @@
 #include "ui/settings_rows.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
+#include "audio/audio_system.hpp"
 #include "config/config_system.hpp"
 #include "gameplay/cheat_system.hpp"
 #include "gameplay/grant_system.hpp"
+#include "gameplay/practice_randomizer.hpp"
 #include "gameplay/qol_system.hpp"
+#include "graphics/frame_interpolation.hpp"
+#include "mods/mod_manager.hpp"
+#include "net/soul_trade_net.hpp"
 
 #include "recomp_runtime_ui.h"
 
@@ -18,33 +24,48 @@ std::string& ConfigSavePath() {
     return path;
 }
 
-// Pushes the live config into the systems that read it once per frame.
-// ui_set's write-through has to reach these directly: gbarecomp never wires
-// recomp-ui's own `save` callback (runtime.cpp only sets get/set/action/
-// is_enabled and the text pair), so nothing else re-synchronizes them.
 void PushConfigToSystems() {
     auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
     aria::gameplay::CheatSystem::Get().SetConfig(cfg.cheats);
     aria::gameplay::QolSystem::Get().SetConfig(cfg.gameplay);
+    aria::audio::AudioSystem::Get().SetConfig(cfg.audio);
+    aria::mods::ModManager::Get().SetConfig(cfg.mods);
+    aria::gameplay::PracticeRandomizer::Get().SetPracticeConfig(cfg.practice);
+    aria::gameplay::PracticeRandomizer::Get().SetRandomizerConfig(cfg.randomizer);
+    aria::graphics::FrameInterpolation::Get().SetEnabled(
+        cfg.display.frameInterpolation, cfg.display.targetRefreshRate);
+    aria::net::SoulTradeNet::Get().SetConfig(cfg.network);
 }
 
-void SaveConfig() {
-    aria::config::ConfigSystem::Get().SaveToFile(ConfigSavePath());
-    PushConfigToSystems();
+void CopyStringToBuf(const std::string& s, char* buf, std::size_t bufLen) {
+    const std::size_t copyLen = std::min(s.size(), bufLen - 1);
+    std::memcpy(buf, s.data(), copyLen);
+    buf[copyLen] = '\0';
+}
+
+int RefreshRateToIndex(int hz) {
+    if (hz >= 240) return 3;
+    if (hz >= 144) return 2;
+    if (hz >= 120) return 1;
+    return 0;
+}
+
+int IndexToRefreshRate(int idx) {
+    switch (std::clamp(idx, 0, 3)) {
+        case 1: return 120;
+        case 2: return 144;
+        case 3: return 240;
+        default: return 60;
+    }
 }
 
 constexpr const char* kKeyCheatsEnable     = "cheats.enable";
 constexpr const char* kKeyCheatsInfiniteHp = "cheats.infinite_hp";
 constexpr const char* kKeyCheatsInfiniteMp = "cheats.infinite_mp";
+constexpr const char* kKeyCheatsLevelUpOne = "cheats.level_up_one";
+constexpr const char* kKeyCheatsTargetLevel= "cheats.target_level";
+constexpr const char* kKeyCheatsSetLevel   = "cheats.set_level";
 
-// Level-up cheats: two one-shot actions sharing a single INT row that holds
-// the "set to target" destination level.
-constexpr const char* kKeyCheatsLevelUpOne    = "cheats.level_up_one";
-constexpr const char* kKeyCheatsTargetLevel   = "cheats.target_level";
-constexpr const char* kKeyCheatsSetLevel      = "cheats.set_level";
-
-// One-shot grants. These are action rows, not toggles: activating one queues
-// a single edit of the save block, applied on the next game frame.
 constexpr const char* kKeyGrantBulletSouls   = "cheats.grant_bullet_souls";
 constexpr const char* kKeyGrantGuardianSouls = "cheats.grant_guardian_souls";
 constexpr const char* kKeyGrantEnchantSouls  = "cheats.grant_enchant_souls";
@@ -61,17 +82,72 @@ constexpr const char* kKeyQolSoulPity        = "gameplay.soul_pity";
 constexpr const char* kKeyQolPityThreshold   = "gameplay.pity_threshold";
 constexpr const char* kKeyQolMiniMap         = "gameplay.transparent_minimap";
 constexpr const char* kKeyQolSoulIndicators  = "gameplay.soul_indicators";
+constexpr const char* kKeyQolEnemyHpBars     = "gameplay.enemy_hp_bars";
+constexpr const char* kKeyQolEnemyWeaknesses = "gameplay.enemy_weaknesses";
 constexpr const char* kKeyQolFastDoors       = "gameplay.fast_doors";
 constexpr const char* kKeyQolFastText        = "gameplay.fast_text";
 constexpr const char* kKeyQolCutsceneFf      = "gameplay.cutscene_ff";
 
-// Display & Graphics
+// Display & Graphics (incl. 120/144+ Hz Sub-Frame Interpolation)
 constexpr const char* kKeyDisplayIntegerScaling      = "display.integer_scaling";
 constexpr const char* kKeyDisplayFilter              = "display.filter";
+constexpr const char* kKeyDisplayFrameInterpolation  = "display.frame_interpolation";
+constexpr const char* kKeyDisplayTargetRefreshRate   = "display.target_refresh_rate";
 constexpr const char* kKeyGraphicsAdaptiveWidescreen = "graphics.adaptive_widescreen";
-constexpr const char* kKeyGraphicsHdBackground      = "graphics.hd_background";
+constexpr const char* kKeyGraphicsHdBackground       = "graphics.hd_background";
 constexpr const char* kKeyGraphicsHdFonts            = "graphics.hd_fonts";
 constexpr const char* kKeyGraphicsHdDialogue         = "graphics.hd_dialogue";
+
+// P8 Audio & OGG/FLAC/WAV Replacement Soundtrack
+constexpr const char* kKeyAudioMode          = "aria_audio.mode";
+constexpr const char* kKeyAudioCompressedOst = "aria_audio.compressed_ost";
+constexpr const char* kKeyAudioMasterVol     = "aria_audio.master_volume";
+constexpr const char* kKeyAudioMusicVol      = "aria_audio.music_volume";
+constexpr const char* kKeyAudioSfxVol        = "aria_audio.sfx_volume";
+constexpr const char* kKeyAudioMuteUnfocused = "aria_audio.mute_unfocused";
+constexpr const char* kKeyAudioMusicPack     = "aria_audio.music_pack";
+constexpr const char* kKeyAudioReloadPack    = "aria_audio.reload_pack";
+
+// P6 Modding Engine & VFS
+constexpr const char* kKeyModsEnable         = "mods.enable";
+constexpr const char* kKeyModsDirectory      = "mods.directory";
+constexpr const char* kKeyModsReload         = "mods.reload";
+
+// Practice / Speedrun Warper & Konami Debug Menus
+constexpr const char* kKeyPracticeEnable     = "practice.enable";
+constexpr const char* kKeyPracticeWarpPreset = "practice.warp_preset";
+constexpr const char* kKeyPracticeWarpNow    = "practice.warp_now";
+constexpr const char* kKeyPracticeDebugEnable= "practice.enable_debug_menus";
+constexpr const char* kKeyPracticeDebugMain  = "practice.launch_debug_master";
+constexpr const char* kKeyPracticeDebug1967  = "practice.launch_debug_1967";
+constexpr const char* kKeyPracticeDebug2229  = "practice.launch_debug_2229";
+constexpr const char* kKeyPracticeDebug2739  = "practice.launch_debug_2739";
+constexpr const char* kKeyPracticeDebug4531  = "practice.launch_debug_4531";
+
+// In-Process Seeded Randomizer
+constexpr const char* kKeyRandoEnable        = "randomizer.enable";
+constexpr const char* kKeyRandoSeed          = "randomizer.seed";
+constexpr const char* kKeyRandoEnemies       = "randomizer.enemies";
+constexpr const char* kKeyRandoSouls         = "randomizer.souls";
+constexpr const char* kKeyRandoItems         = "randomizer.items";
+constexpr const char* kKeyRandoSafeLogic     = "randomizer.safe_logic";
+
+// Online Soul Trade over TCP/LAN
+constexpr const char* kKeyNetSoulTradeEnable = "network.soul_trade_enable";
+constexpr const char* kKeyNetIsHost          = "network.is_host";
+constexpr const char* kKeyNetHostAddress     = "network.host_address";
+constexpr const char* kKeyNetPort            = "network.port";
+constexpr const char* kKeyNetConnectToggle   = "network.connect_toggle";
+
+// Developer / Overlays
+constexpr const char* kKeyDevQuickOverlay    = "developer.show_quick_overlay";
+constexpr const char* kKeyDevShowHitboxes    = "developer.show_hitboxes";
+
+const char* const kAudioModeChoices[] = {
+    "Authentic GBA",
+    "Enhanced Mixer",
+    "Replacement OST",
+};
 
 const char* const kDisplayFilterChoices[] = {
     "None",
@@ -79,6 +155,38 @@ const char* const kDisplayFilterChoices[] = {
     "AGS-001 Frontlit",
     "AGS-101 Backlit",
     "CRT Aperture Grille",
+};
+
+const char* const kRefreshRateChoices[] = {
+    "60 Hz (Native)",
+    "120 Hz",
+    "144 Hz",
+    "240 Hz",
+};
+
+const char* const kWarpPresetChoices[] = {
+    "Area: Castle Corridor",
+    "Area: Chapel",
+    "Area: Study",
+    "Area: Dance Hall",
+    "Area: Inner Quarters",
+    "Area: Floating Garden",
+    "Area: Clock Tower",
+    "Area: Underground Reservoir",
+    "Area: The Arena",
+    "Area: Top Floor",
+    "Area: Chaotic Realm",
+    "Boss: Creaking Skull",
+    "Boss: Manticore",
+    "Boss: Great Armor",
+    "Boss: Big Golem",
+    "Boss: Headhunter",
+    "Boss: Julius Belmont",
+    "Boss: Death",
+    "Boss: Legion",
+    "Boss: Balore",
+    "Boss: Graham",
+    "Boss: Chaos",
 };
 
 const RecompRuntimeUiItem kItems[] = {
@@ -99,8 +207,7 @@ const RecompRuntimeUiItem kItems[] = {
     },
     {
         kKeyCheatsLevelUpOne, "Cheats", "Level up (+1)",
-        "Gains exactly one level, applying the same stat growth the game "
-        "itself would.",
+        "Gains exactly one level, applying the same stat growth the game itself would.",
         RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
     },
     {
@@ -111,13 +218,9 @@ const RecompRuntimeUiItem kItems[] = {
     },
     {
         kKeyCheatsSetLevel, "Cheats", "Set level to target",
-        "Levels up to the target level above in one step. Never lowers the "
-        "current level.",
+        "Levels up to the target level above in one step. Never lowers the current level.",
         RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
     },
-    // Labels and descriptions here are deliberately generic wording of our
-    // own -- no in-game item, soul or enemy names appear anywhere in this
-    // repository.
     {
         kKeyGrantBulletSouls, "Cheats", "Grant all bullet souls",
         "Adds one of every red (bullet) soul to the current save.",
@@ -190,6 +293,16 @@ const RecompRuntimeUiItem kItems[] = {
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
     },
     {
+        kKeyQolEnemyHpBars, "Gameplay", "Floating enemy HP bars",
+        "Renders live HP bars and soul indicators directly above active enemies.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolEnemyWeaknesses, "Gameplay", "Enemy elemental weaknesses",
+        "Shows elemental weakness (+) and resistance (-) badges from the bestiary table.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
         kKeyQolFastDoors, "Gameplay", "Fast room transitions",
         "Bypasses the fade-and-load wait when moving through castle doors for fluid traversal.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
@@ -204,6 +317,7 @@ const RecompRuntimeUiItem kItems[] = {
         "Hold FastForward action or Start to speed through cutscene dialogues.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
     },
+    // Display & Sub-Frame Interpolation
     {
         kKeyDisplayIntegerScaling, "Display", "Integer scaling",
         "Clamps the viewport to whole integer multiples (1x, 2x, 3x, etc.) without fractional shimmer.",
@@ -214,6 +328,17 @@ const RecompRuntimeUiItem kItems[] = {
         "Authentic physical display simulation (LCD subpixel grid, AGS-001, AGS-101, CRT aperture).",
         RECOMP_RUNTIME_UI_CHOICE, 0, 4, 1, kDisplayFilterChoices, 5, nullptr,
     },
+    {
+        kKeyDisplayFrameInterpolation, "Display", "120/144+ Hz sub-frame interpolation",
+        "Interpolates 16.16 entity positions and BG camera scroll between 60 Hz logic ticks.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyDisplayTargetRefreshRate, "Display", "Interpolation target refresh rate",
+        "Target refresh cadence used when sub-frame interpolation is enabled.",
+        RECOMP_RUNTIME_UI_CHOICE, 0, 3, 1, kRefreshRateChoices, 4, nullptr,
+    },
+    // Graphics
     {
         kKeyGraphicsAdaptiveWidescreen, "Graphics", "Adaptive widescreen camera",
         "Dynamically extends camera view horizontally to reveal room geometry without stretching.",
@@ -234,172 +359,382 @@ const RecompRuntimeUiItem kItems[] = {
         "Renders sleek high-resolution dialogue box frames and backdrop styling.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
     },
+    // P8 Audio & OGG/FLAC/WAV Replacement Soundtrack
+    {
+        kKeyAudioMode, "Audio", "Soundtrack mode",
+        "Authentic GBA audio, enhanced mixer, or replacement soundtrack pack (FLAC/OGG/WAV).",
+        RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, kAudioModeChoices, 3, nullptr,
+    },
+    {
+        kKeyAudioCompressedOst, "Audio", "Enable OGG & FLAC decoding",
+        "Decodes compressed .ogg (Vorbis) and .flac tracks with LOOPSTART/LOOPLENGTH tags alongside .wav.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAudioMasterVol, "Audio", "Master mixer volume (%)",
+        "Master volume applied to both BGM and SFX channels.",
+        RECOMP_RUNTIME_UI_INT, 0, 100, 5, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAudioMusicVol, "Audio", "Music (BGM) volume (%)",
+        "Independent BGM volume (controls native GBA Player 0/1 or replacement OST).",
+        RECOMP_RUNTIME_UI_INT, 0, 100, 5, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAudioSfxVol, "Audio", "Sound effects (SFX) volume (%)",
+        "Independent GBA SFX volume while keeping BGM unaffected.",
+        RECOMP_RUNTIME_UI_INT, 0, 100, 5, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAudioMuteUnfocused, "Audio", "Mute when unfocused",
+        "Automatically mutes game audio when the window loses focus.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAudioMusicPack, "Audio", "Replacement OST pack folder",
+        "Subfolder under music/ containing replacement FLAC/OGG/WAV tracks and optional pack.ini.",
+        RECOMP_RUNTIME_UI_TEXT, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAudioReloadPack, "Audio", "Reload OST pack",
+        "Rescans the configured music/ pack folder and active mod audio overlays.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    // P6 Modding Engine
+    {
+        kKeyModsEnable, "Mods", "Enable modding engine (P6)",
+        "Enables mod.json manifest loading, VFS asset/audio overrides, and safe runtime hooks.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyModsDirectory, "Mods", "Mods directory",
+        "Directory scanned for mod folders containing mod.json manifests.",
+        RECOMP_RUNTIME_UI_TEXT, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyModsReload, "Mods", "Reload mods",
+        "Rescans the mods directory, resolves dependencies, and refreshes audio overlays.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    // Practice / Speedrun Warper & Konami Debug Menus
+    {
+        kKeyPracticeEnable, "Practice", "Enable live room & boss warper",
+        "Enables instant in-game room and boss arena warping via RoomJump_SetDestination.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyPracticeWarpPreset, "Practice", "Warp destination",
+        "Select a verified castle area or boss arena to warp to.",
+        RECOMP_RUNTIME_UI_CHOICE, 0, 21, 1, kWarpPresetChoices, 22, nullptr,
+    },
+    {
+        kKeyPracticeWarpNow, "Practice", "Warp to destination now",
+        "Instantly warps Soma to the selected area or boss arena on the next frame.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyPracticeDebugEnable, "Practice", "Unlock Konami developer debug menus",
+        "Enables launching the hidden retail developer debug modes (1967/2229/2739/4531).",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyPracticeDebugMain, "Practice", "Launch Master Debug Menu",
+        "Opens GAME_MODE_DEBUG with full Konami developer entry list.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyPracticeDebug1967, "Practice", "Launch Debug 1967 (Enemy/Sound/Obj)",
+        "Opens GAME_MODE_DEBUG_TEST_MENU (1967).",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyPracticeDebug2229, "Practice", "Launch Debug 2229 (Debug Room)",
+        "Opens GAME_MODE_DEBUG_ROOM (2229) playable sandbox room.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyPracticeDebug2739, "Practice", "Launch Debug 2739 (BG/OBJ/SIO Tests)",
+        "Opens GAME_MODE_DEBUG_NESTED_MENU (2739).",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyPracticeDebug4531, "Practice", "Launch Debug 4531 (Event Scenes)",
+        "Opens GAME_MODE_DEBUG_EVENT_MENU (4531) cutscene selector.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    // In-Process Seeded Randomizer
+    {
+        kKeyRandoEnable, "Randomizer", "Enable in-process randomizer",
+        "Deterministically randomizes enemies, soul drops, and pickups in-memory (zero ROM patching).",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyRandoSeed, "Randomizer", "Randomizer seed",
+        "32-bit unsigned seed controlling all deterministic enemy/soul/item shuffles.",
+        RECOMP_RUNTIME_UI_TEXT, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyRandoEnemies, "Randomizer", "Randomize regular enemies",
+        "Swaps regular castle enemy spawns in RoomEntity_Spawn while preloading their VRAM sprites.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyRandoSouls, "Randomizer", "Randomize soul drops",
+        "Bijectively shuffles enemy soul drops in SoulPickup_Create.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyRandoItems, "Randomizer", "Randomize item drops & room pickups",
+        "Shuffles enemy item drops and room item pickups in Pickup_CreateItem / RoomEntity_Spawn.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyRandoSafeLogic, "Randomizer", "Safe progression logic",
+        "Preserves bosses and required progression souls/items to prevent softlocks.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    // Online Soul Trade (TCP/LAN Multi-SIO Bridge)
+    {
+        kKeyNetSoulTradeEnable, "Network", "Enable Online Soul Trade (TCP/LAN)",
+        "Bridges GBA Multi-SIO link state and direct Soul Trade exchange over TCP/LAN.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyNetIsHost, "Network", "Host session (OFF = Join Client)",
+        "ON listens as Player 0 (Host); OFF connects as Player 1 (Client) to Host IP.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyNetHostAddress, "Network", "Host IP / address",
+        "Target LAN or loopback address when joining as Client (e.g. 127.0.0.1).",
+        RECOMP_RUNTIME_UI_TEXT, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyNetPort, "Network", "TCP port",
+        "Port used by the Online Soul Trade TCP bridge (default 19890).",
+        RECOMP_RUNTIME_UI_INT, 1024, 65535, 1, nullptr, 0, nullptr,
+    },
+    {
+        kKeyNetConnectToggle, "Network", "Start / Connect / Disconnect",
+        "Starts listening (Host), connects (Client), or disconnects an active Soul Trade link.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    // Developer & Interactive Overlay
+    {
+        kKeyDevQuickOverlay, "Developer", "Quick Feature Overlay Menu [F10]",
+        "Shows the interactive tabbed overlay with live toggles for Mods, Audio, Warper, Debug, Randomizer, Interpolation, and Soul Trade.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyDevShowHitboxes, "Developer", "Show hitboxes & hurtboxes [H]",
+        "Draws frame-exact player and enemy attack/body boxes from IWRAM gEntityBoxes.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
 };
 
 } // namespace
 
 void SetConfigSavePath(std::string path) { ConfigSavePath() = std::move(path); }
 
+void SaveAndPushConfig() {
+    aria::config::ConfigSystem::Get().SaveToFile(ConfigSavePath());
+    PushConfigToSystems();
+}
+
 const void* AriaSettingsItems() { return kItems; }
 std::size_t AriaSettingsItemCount() { return sizeof(kItems) / sizeof(kItems[0]); }
 
 int AriaUiGet(const char* key, int* valueOut) {
     if (!key || !valueOut) return 0;
-    const auto& cheats = aria::config::ConfigSystem::Get().GetConfig().cheats;
-    if (std::strcmp(key, kKeyCheatsEnable) == 0) {
-        *valueOut = cheats.enableCheats ? 1 : 0;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyCheatsInfiniteHp) == 0) {
-        *valueOut = cheats.infiniteHP ? 1 : 0;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyCheatsInfiniteMp) == 0) {
-        *valueOut = cheats.infiniteMP ? 1 : 0;
-        return 1;
-    }
+    const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+
+    if (std::strcmp(key, kKeyCheatsEnable) == 0) { *valueOut = cfg.cheats.enableCheats ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyCheatsInfiniteHp) == 0) { *valueOut = cfg.cheats.infiniteHP ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyCheatsInfiniteMp) == 0) { *valueOut = cfg.cheats.infiniteMP ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyCheatsTargetLevel) == 0) {
-        // Clamped on the way out too: a hand-edited aria_config.ini can hold
-        // targetLevel = 250, and the row must never display a value outside
-        // its own [1, kMaxLevel] range even before the user first touches it.
-        int clamped = cheats.targetLevel;
-        if (clamped > aria::gameplay::grant_offsets::kMaxLevel) {
-            clamped = aria::gameplay::grant_offsets::kMaxLevel;
-        }
-        if (clamped < 1) clamped = 1;
-        *valueOut = clamped;
+        *valueOut = std::clamp(cfg.cheats.targetLevel, 1, aria::gameplay::grant_offsets::kMaxLevel);
         return 1;
     }
-    const auto& gp = aria::config::ConfigSystem::Get().GetConfig().gameplay;
-    if (std::strcmp(key, kKeyQolQuickLoadouts) == 0) {
-        *valueOut = gp.enableQuickLoadouts ? 1 : 0;
+
+    if (std::strcmp(key, kKeyQolQuickLoadouts) == 0) { *valueOut = cfg.gameplay.enableQuickLoadouts ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolFixLuck) == 0) { *valueOut = cfg.gameplay.fixLuckStat ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolSoulPity) == 0) { *valueOut = cfg.gameplay.farmPitySystem ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolPityThreshold) == 0) { *valueOut = cfg.gameplay.soulPityThreshold; return 1; }
+    if (std::strcmp(key, kKeyQolMiniMap) == 0) { *valueOut = cfg.gameplay.transparentMiniMap ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolSoulIndicators) == 0) { *valueOut = cfg.gameplay.enemySoulIndicators ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolEnemyHpBars) == 0) { *valueOut = cfg.gameplay.showEnemyHpBars ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolEnemyWeaknesses) == 0) { *valueOut = cfg.gameplay.showEnemyWeaknesses ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolFastDoors) == 0) { *valueOut = cfg.gameplay.fastDoorTransitions ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolFastText) == 0) { *valueOut = cfg.gameplay.fastText ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolCutsceneFf) == 0) { *valueOut = cfg.gameplay.cutsceneFastForward ? 1 : 0; return 1; }
+
+    if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) { *valueOut = cfg.display.integerScaling ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyDisplayFilter) == 0) { *valueOut = static_cast<int>(cfg.display.displayFilter); return 1; }
+    if (std::strcmp(key, kKeyDisplayFrameInterpolation) == 0) { *valueOut = cfg.display.frameInterpolation ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyDisplayTargetRefreshRate) == 0) { *valueOut = RefreshRateToIndex(cfg.display.targetRefreshRate); return 1; }
+
+    if (std::strcmp(key, kKeyGraphicsAdaptiveWidescreen) == 0) { *valueOut = cfg.graphics.adaptiveWidescreen ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyGraphicsHdBackground) == 0) { *valueOut = cfg.graphics.hdBackgrounds ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyGraphicsHdFonts) == 0) { *valueOut = cfg.graphics.hdFonts ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyGraphicsHdDialogue) == 0) { *valueOut = cfg.graphics.hdDialogueBox ? 1 : 0; return 1; }
+
+    if (std::strcmp(key, kKeyAudioMode) == 0) { *valueOut = static_cast<int>(cfg.audio.mode); return 1; }
+    if (std::strcmp(key, kKeyAudioCompressedOst) == 0) { *valueOut = cfg.audio.enableCompressedAudio ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyAudioMasterVol) == 0) {
+        *valueOut = static_cast<int>(std::lround(std::clamp(cfg.audio.masterVolume, 0.0f, 1.0f) * 100.0f));
         return 1;
     }
-    if (std::strcmp(key, kKeyQolFixLuck) == 0) {
-        *valueOut = gp.fixLuckStat ? 1 : 0;
+    if (std::strcmp(key, kKeyAudioMusicVol) == 0) {
+        *valueOut = static_cast<int>(std::lround(std::clamp(cfg.audio.musicVolume, 0.0f, 1.0f) * 100.0f));
         return 1;
     }
-    if (std::strcmp(key, kKeyQolSoulPity) == 0) {
-        *valueOut = gp.farmPitySystem ? 1 : 0;
+    if (std::strcmp(key, kKeyAudioSfxVol) == 0) {
+        *valueOut = static_cast<int>(std::lround(std::clamp(cfg.audio.sfxVolume, 0.0f, 1.0f) * 100.0f));
         return 1;
     }
-    if (std::strcmp(key, kKeyQolPityThreshold) == 0) {
-        *valueOut = gp.soulPityThreshold;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyQolMiniMap) == 0) {
-        *valueOut = gp.transparentMiniMap ? 1 : 0;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyQolSoulIndicators) == 0) {
-        *valueOut = gp.enemySoulIndicators ? 1 : 0;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyQolFastDoors) == 0) {
-        *valueOut = gp.fastDoorTransitions ? 1 : 0;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyQolFastText) == 0) {
-        *valueOut = gp.fastText ? 1 : 0;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyQolCutsceneFf) == 0) {
-        *valueOut = gp.cutsceneFastForward ? 1 : 0;
-        return 1;
-    }
-    const auto& disp = aria::config::ConfigSystem::Get().GetConfig().display;
-    const auto& gfx = aria::config::ConfigSystem::Get().GetConfig().graphics;
-    if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) {
-        *valueOut = disp.integerScaling ? 1 : 0;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyDisplayFilter) == 0) {
-        *valueOut = static_cast<int>(disp.displayFilter);
-        return 1;
-    }
-    if (std::strcmp(key, kKeyGraphicsAdaptiveWidescreen) == 0) {
-        *valueOut = gfx.adaptiveWidescreen ? 1 : 0;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyGraphicsHdBackground) == 0) {
-        *valueOut = gfx.hdBackgrounds ? 1 : 0;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyGraphicsHdFonts) == 0) {
-        *valueOut = gfx.hdFonts ? 1 : 0;
-        return 1;
-    }
-    if (std::strcmp(key, kKeyGraphicsHdDialogue) == 0) {
-        *valueOut = gfx.hdDialogueBox ? 1 : 0;
-        return 1;
-    }
+    if (std::strcmp(key, kKeyAudioMuteUnfocused) == 0) { *valueOut = cfg.audio.muteOnUnfocused ? 1 : 0; return 1; }
+
+    if (std::strcmp(key, kKeyModsEnable) == 0) { *valueOut = cfg.mods.enableMods ? 1 : 0; return 1; }
+
+    if (std::strcmp(key, kKeyPracticeEnable) == 0) { *valueOut = cfg.practice.enablePracticeTools ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyPracticeWarpPreset) == 0) { *valueOut = std::clamp(cfg.practice.selectedWarpPreset, 0, 21); return 1; }
+    if (std::strcmp(key, kKeyPracticeDebugEnable) == 0) { *valueOut = cfg.practice.enableDebugMenus ? 1 : 0; return 1; }
+
+    if (std::strcmp(key, kKeyRandoEnable) == 0) { *valueOut = cfg.randomizer.enableRandomizer ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyRandoEnemies) == 0) { *valueOut = cfg.randomizer.randomizeEnemies ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyRandoSouls) == 0) { *valueOut = cfg.randomizer.randomizeSoulDrops ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyRandoItems) == 0) { *valueOut = cfg.randomizer.randomizeItemPickups ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyRandoSafeLogic) == 0) { *valueOut = cfg.randomizer.safeLogic ? 1 : 0; return 1; }
+
+    if (std::strcmp(key, kKeyNetSoulTradeEnable) == 0) { *valueOut = cfg.network.enableSoulTradeNet ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyNetIsHost) == 0) { *valueOut = cfg.network.isHost ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyNetPort) == 0) { *valueOut = std::clamp(cfg.network.port, 1024, 65535); return 1; }
+
+    if (std::strcmp(key, kKeyDevQuickOverlay) == 0) { *valueOut = cfg.developer.showQuickOverlay ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyDevShowHitboxes) == 0) { *valueOut = cfg.developer.showHitboxes ? 1 : 0; return 1; }
     return 0;
 }
 
 int AriaUiSet(const char* key, int value) {
     if (!key) return 0;
-    auto& cheats = aria::config::ConfigSystem::Get().GetConfig().cheats;
-    auto& gp = aria::config::ConfigSystem::Get().GetConfig().gameplay;
-    if (std::strcmp(key, kKeyCheatsEnable) == 0) {
-        cheats.enableCheats = value != 0;
-    } else if (std::strcmp(key, kKeyCheatsInfiniteHp) == 0) {
-        cheats.infiniteHP = value != 0;
-    } else if (std::strcmp(key, kKeyCheatsInfiniteMp) == 0) {
-        cheats.infiniteMP = value != 0;
-    } else if (std::strcmp(key, kKeyCheatsTargetLevel) == 0) {
-        // Clamped here too (not just the INT row's minimum/maximum, which a
-        // host could ignore) so this field can never hold anything the
-        // level-up loop would need to re-clamp downstream.
-        int clamped = value;
-        if (clamped > aria::gameplay::grant_offsets::kMaxLevel) {
-            clamped = aria::gameplay::grant_offsets::kMaxLevel;
+    auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+
+    if (std::strcmp(key, kKeyCheatsEnable) == 0) { cfg.cheats.enableCheats = value != 0; }
+    else if (std::strcmp(key, kKeyCheatsInfiniteHp) == 0) { cfg.cheats.infiniteHP = value != 0; }
+    else if (std::strcmp(key, kKeyCheatsInfiniteMp) == 0) { cfg.cheats.infiniteMP = value != 0; }
+    else if (std::strcmp(key, kKeyCheatsTargetLevel) == 0) {
+        cfg.cheats.targetLevel = std::clamp(value, 1, aria::gameplay::grant_offsets::kMaxLevel);
+    } else if (std::strcmp(key, kKeyQolQuickLoadouts) == 0) { cfg.gameplay.enableQuickLoadouts = value != 0; }
+    else if (std::strcmp(key, kKeyQolFixLuck) == 0) { cfg.gameplay.fixLuckStat = value != 0; }
+    else if (std::strcmp(key, kKeyQolSoulPity) == 0) { cfg.gameplay.farmPitySystem = value != 0; }
+    else if (std::strcmp(key, kKeyQolPityThreshold) == 0) { cfg.gameplay.soulPityThreshold = std::clamp(value, 5, 100); }
+    else if (std::strcmp(key, kKeyQolMiniMap) == 0) { cfg.gameplay.transparentMiniMap = value != 0; }
+    else if (std::strcmp(key, kKeyQolSoulIndicators) == 0) { cfg.gameplay.enemySoulIndicators = value != 0; }
+    else if (std::strcmp(key, kKeyQolEnemyHpBars) == 0) { cfg.gameplay.showEnemyHpBars = value != 0; }
+    else if (std::strcmp(key, kKeyQolEnemyWeaknesses) == 0) { cfg.gameplay.showEnemyWeaknesses = value != 0; }
+    else if (std::strcmp(key, kKeyQolFastDoors) == 0) { cfg.gameplay.fastDoorTransitions = value != 0; }
+    else if (std::strcmp(key, kKeyQolFastText) == 0) { cfg.gameplay.fastText = value != 0; }
+    else if (std::strcmp(key, kKeyQolCutsceneFf) == 0) { cfg.gameplay.cutsceneFastForward = value != 0; }
+    else if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) { cfg.display.integerScaling = value != 0; }
+    else if (std::strcmp(key, kKeyDisplayFilter) == 0) {
+        cfg.display.displayFilter = static_cast<aria::config::DisplayFilter>(std::clamp(value, 0, 4));
+    } else if (std::strcmp(key, kKeyDisplayFrameInterpolation) == 0) {
+        cfg.display.frameInterpolation = value != 0;
+        if (cfg.display.frameInterpolation && cfg.display.targetRefreshRate <= 60) {
+            cfg.display.targetRefreshRate = 120;
         }
-        if (clamped < 1) clamped = 1;
-        cheats.targetLevel = clamped;
-    } else if (std::strcmp(key, kKeyQolQuickLoadouts) == 0) {
-        gp.enableQuickLoadouts = value != 0;
-    } else if (std::strcmp(key, kKeyQolFixLuck) == 0) {
-        gp.fixLuckStat = value != 0;
-    } else if (std::strcmp(key, kKeyQolSoulPity) == 0) {
-        gp.farmPitySystem = value != 0;
-    } else if (std::strcmp(key, kKeyQolPityThreshold) == 0) {
-        gp.soulPityThreshold = std::clamp(value, 5, 100);
-    } else if (std::strcmp(key, kKeyQolMiniMap) == 0) {
-        gp.transparentMiniMap = value != 0;
-    } else if (std::strcmp(key, kKeyQolSoulIndicators) == 0) {
-        gp.enemySoulIndicators = value != 0;
-    } else if (std::strcmp(key, kKeyQolFastDoors) == 0) {
-        gp.fastDoorTransitions = value != 0;
-    } else if (std::strcmp(key, kKeyQolFastText) == 0) {
-        gp.fastText = value != 0;
-    } else if (std::strcmp(key, kKeyQolCutsceneFf) == 0) {
-        gp.cutsceneFastForward = value != 0;
-    } else if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) {
-        aria::config::ConfigSystem::Get().GetConfig().display.integerScaling = value != 0;
-    } else if (std::strcmp(key, kKeyDisplayFilter) == 0) {
-        aria::config::ConfigSystem::Get().GetConfig().display.displayFilter =
-            static_cast<aria::config::DisplayFilter>(std::clamp(value, 0, 4));
-    } else if (std::strcmp(key, kKeyGraphicsAdaptiveWidescreen) == 0) {
-        aria::config::ConfigSystem::Get().GetConfig().graphics.adaptiveWidescreen = value != 0;
-    } else if (std::strcmp(key, kKeyGraphicsHdBackground) == 0) {
-        aria::config::ConfigSystem::Get().GetConfig().graphics.hdBackgrounds = value != 0;
-    } else if (std::strcmp(key, kKeyGraphicsHdFonts) == 0) {
-        aria::config::ConfigSystem::Get().GetConfig().graphics.hdFonts = value != 0;
-    } else if (std::strcmp(key, kKeyGraphicsHdDialogue) == 0) {
-        aria::config::ConfigSystem::Get().GetConfig().graphics.hdDialogueBox = value != 0;
-    } else {
+    } else if (std::strcmp(key, kKeyDisplayTargetRefreshRate) == 0) {
+        cfg.display.targetRefreshRate = IndexToRefreshRate(value);
+    } else if (std::strcmp(key, kKeyGraphicsAdaptiveWidescreen) == 0) { cfg.graphics.adaptiveWidescreen = value != 0; }
+    else if (std::strcmp(key, kKeyGraphicsHdBackground) == 0) { cfg.graphics.hdBackgrounds = value != 0; }
+    else if (std::strcmp(key, kKeyGraphicsHdFonts) == 0) { cfg.graphics.hdFonts = value != 0; }
+    else if (std::strcmp(key, kKeyGraphicsHdDialogue) == 0) { cfg.graphics.hdDialogueBox = value != 0; }
+    else if (std::strcmp(key, kKeyAudioMode) == 0) {
+        cfg.audio.mode = static_cast<aria::config::AudioMode>(std::clamp(value, 0, 2));
+    } else if (std::strcmp(key, kKeyAudioCompressedOst) == 0) { cfg.audio.enableCompressedAudio = value != 0; }
+    else if (std::strcmp(key, kKeyAudioMasterVol) == 0) { cfg.audio.masterVolume = static_cast<float>(std::clamp(value, 0, 100)) / 100.0f; }
+    else if (std::strcmp(key, kKeyAudioMusicVol) == 0) { cfg.audio.musicVolume = static_cast<float>(std::clamp(value, 0, 100)) / 100.0f; }
+    else if (std::strcmp(key, kKeyAudioSfxVol) == 0) { cfg.audio.sfxVolume = static_cast<float>(std::clamp(value, 0, 100)) / 100.0f; }
+    else if (std::strcmp(key, kKeyAudioMuteUnfocused) == 0) { cfg.audio.muteOnUnfocused = value != 0; }
+    else if (std::strcmp(key, kKeyModsEnable) == 0) { cfg.mods.enableMods = value != 0; }
+    else if (std::strcmp(key, kKeyPracticeEnable) == 0) { cfg.practice.enablePracticeTools = value != 0; }
+    else if (std::strcmp(key, kKeyPracticeWarpPreset) == 0) { cfg.practice.selectedWarpPreset = std::clamp(value, 0, 21); }
+    else if (std::strcmp(key, kKeyPracticeDebugEnable) == 0) { cfg.practice.enableDebugMenus = value != 0; }
+    else if (std::strcmp(key, kKeyRandoEnable) == 0) { cfg.randomizer.enableRandomizer = value != 0; }
+    else if (std::strcmp(key, kKeyRandoEnemies) == 0) { cfg.randomizer.randomizeEnemies = value != 0; }
+    else if (std::strcmp(key, kKeyRandoSouls) == 0) { cfg.randomizer.randomizeSoulDrops = value != 0; }
+    else if (std::strcmp(key, kKeyRandoItems) == 0) { cfg.randomizer.randomizeItemPickups = value != 0; }
+    else if (std::strcmp(key, kKeyRandoSafeLogic) == 0) { cfg.randomizer.safeLogic = value != 0; }
+    else if (std::strcmp(key, kKeyNetSoulTradeEnable) == 0) { cfg.network.enableSoulTradeNet = value != 0; }
+    else if (std::strcmp(key, kKeyNetIsHost) == 0) { cfg.network.isHost = value != 0; }
+    else if (std::strcmp(key, kKeyNetPort) == 0) { cfg.network.port = std::clamp(value, 1024, 65535); }
+    else if (std::strcmp(key, kKeyDevQuickOverlay) == 0) { cfg.developer.showQuickOverlay = value != 0; }
+    else if (std::strcmp(key, kKeyDevShowHitboxes) == 0) { cfg.developer.showHitboxes = value != 0; }
+    else {
         return 0;
     }
-    SaveConfig();
+
+    SaveAndPushConfig();
     return 1;
 }
 
-// The overlay callback runs on the host's event loop while the recompiled
-// game is running on its own thread, so nothing here may write guest memory:
-// Request only raises a flag, and the per-frame EWRAM hook in main.cpp
-// (AriaEwramFrameWrite) applies it at a frame boundary.
 int AriaUiAction(const char* key) {
     if (!key) return 0;
+    const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+
+    if (std::strcmp(key, kKeyAudioReloadPack) == 0) {
+        aria::audio::AudioSystem::Get().LoadMusicPack(cfg.audio.replacementMusicPack);
+        return 1;
+    }
+    if (std::strcmp(key, kKeyModsReload) == 0) {
+        aria::mods::ModManager::Get().ScanAndLoad(std::filesystem::path(cfg.mods.modsDirectory));
+        if (cfg.audio.mode == aria::config::AudioMode::Replacement) {
+            aria::audio::AudioSystem::Get().LoadMusicPack(cfg.audio.replacementMusicPack);
+        }
+        return 1;
+    }
+    if (std::strcmp(key, kKeyPracticeWarpNow) == 0) {
+        if (!cfg.practice.enablePracticeTools) return 0;
+        return aria::gameplay::PracticeRandomizer::Get().RequestPresetWarp(
+            static_cast<size_t>(std::max(0, cfg.practice.selectedWarpPreset)), true) ? 1 : 0;
+    }
+    if (std::strcmp(key, kKeyPracticeDebugMain) == 0) {
+        return aria::gameplay::PracticeRandomizer::Get().RequestDebugMenu(
+            aria::gameplay::DebugMenuKind::MasterDebugMenu) ? 1 : 0;
+    }
+    if (std::strcmp(key, kKeyPracticeDebug1967) == 0) {
+        return aria::gameplay::PracticeRandomizer::Get().RequestDebugMenu(
+            aria::gameplay::DebugMenuKind::TestMenu1967) ? 1 : 0;
+    }
+    if (std::strcmp(key, kKeyPracticeDebug2229) == 0) {
+        return aria::gameplay::PracticeRandomizer::Get().RequestDebugMenu(
+            aria::gameplay::DebugMenuKind::DebugRoom2229) ? 1 : 0;
+    }
+    if (std::strcmp(key, kKeyPracticeDebug2739) == 0) {
+        return aria::gameplay::PracticeRandomizer::Get().RequestDebugMenu(
+            aria::gameplay::DebugMenuKind::NestedMenu2739) ? 1 : 0;
+    }
+    if (std::strcmp(key, kKeyPracticeDebug4531) == 0) {
+        return aria::gameplay::PracticeRandomizer::Get().RequestDebugMenu(
+            aria::gameplay::DebugMenuKind::EventMenu4531) ? 1 : 0;
+    }
+    if (std::strcmp(key, kKeyNetConnectToggle) == 0) {
+        if (!cfg.network.enableSoulTradeNet) return 0;
+        auto& net = aria::net::SoulTradeNet::Get();
+        const auto st = net.GetStatus();
+        if (st.state == aria::net::LinkConnectionState::Connected ||
+            st.state == aria::net::LinkConnectionState::Listening ||
+            st.state == aria::net::LinkConnectionState::Connecting) {
+            net.Disconnect();
+        } else if (cfg.network.isHost) {
+            net.StartHost(static_cast<uint16_t>(std::clamp(cfg.network.port, 1024, 65535)));
+        } else {
+            net.ConnectToHost(cfg.network.hostAddress,
+                              static_cast<uint16_t>(std::clamp(cfg.network.port, 1024, 65535)));
+        }
+        return 1;
+    }
+
     using aria::gameplay::GrantKind;
     struct Entry { const char* key; GrantKind kind; };
     static const Entry kGrants[] = {
@@ -413,18 +748,9 @@ int AriaUiAction(const char* key) {
         {kKeyRevealMap,          GrantKind::RevealMap},
         {kKeyCheatsLevelUpOne,   GrantKind::LevelUpOne},
     };
-    // A grant with the master switch off would be a silent no-op (the row is
-    // greyed out, but a host that ignores is_enabled could still get here).
-    if (!aria::config::ConfigSystem::Get().GetConfig().cheats.enableCheats) {
-        return 0;
-    }
-    // "Set level to target" needs the configured target level alongside the
-    // request, unlike every other action row above, so it isn't in the
-    // table-driven dispatch.
+    if (!cfg.cheats.enableCheats) return 0;
     if (std::strcmp(key, kKeyCheatsSetLevel) == 0) {
-        const int target =
-            aria::config::ConfigSystem::Get().GetConfig().cheats.targetLevel;
-        aria::gameplay::GrantSystem::Get().RequestSetLevel(target);
+        aria::gameplay::GrantSystem::Get().RequestSetLevel(cfg.cheats.targetLevel);
         return 1;
     }
     for (const auto& entry : kGrants) {
@@ -438,28 +764,53 @@ int AriaUiAction(const char* key) {
 
 int AriaUiEnabled(const char* key) {
     if (!key) return 1;
-    // Only the keys this catalog owns are ever gated; every other key
-    // (the engine's own display.*/graphics.*/assist.* rows) must fall
-    // through as enabled -- runtime_ui_enabled() consults this for every
-    // key it doesn't recognize itself, so a default of "disabled" here
-    // would silently grey out the engine's own settings.
+    const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+
     if (std::strncmp(key, "gameplay.", 9) == 0) {
-        if (std::strcmp(key, kKeyQolPityThreshold) == 0) {
-            return aria::config::ConfigSystem::Get().GetConfig().gameplay.farmPitySystem ? 1 : 0;
+        if (std::strcmp(key, kKeyQolPityThreshold) == 0) return cfg.gameplay.farmPitySystem ? 1 : 0;
+        return 1;
+    }
+    if (std::strcmp(key, kKeyDisplayTargetRefreshRate) == 0) {
+        return cfg.display.frameInterpolation ? 1 : 0;
+    }
+    if (std::strncmp(key, "aria_audio.", 11) == 0) {
+        if (std::strcmp(key, kKeyAudioMusicPack) == 0 ||
+            std::strcmp(key, kKeyAudioReloadPack) == 0 ||
+            std::strcmp(key, kKeyAudioCompressedOst) == 0) {
+            return cfg.audio.mode == aria::config::AudioMode::Replacement ? 1 : 0;
         }
         return 1;
     }
-    const bool ownsKey = std::strncmp(key, "cheats.", 7) == 0;
-    if (!ownsKey) return 1;
+    if (std::strncmp(key, "mods.", 5) == 0) {
+        if (std::strcmp(key, kKeyModsEnable) == 0) return 1;
+        return cfg.mods.enableMods ? 1 : 0;
+    }
+    if (std::strncmp(key, "practice.", 9) == 0) {
+        if (std::strcmp(key, kKeyPracticeEnable) == 0 ||
+            std::strcmp(key, kKeyPracticeDebugEnable) == 0) return 1;
+        if (std::strcmp(key, kKeyPracticeWarpPreset) == 0 ||
+            std::strcmp(key, kKeyPracticeWarpNow) == 0) {
+            return cfg.practice.enablePracticeTools ? 1 : 0;
+        }
+        return cfg.practice.enableDebugMenus ? 1 : 0;
+    }
+    if (std::strncmp(key, "randomizer.", 11) == 0) {
+        if (std::strcmp(key, kKeyRandoEnable) == 0) return 1;
+        return cfg.randomizer.enableRandomizer ? 1 : 0;
+    }
+    if (std::strncmp(key, "network.", 8) == 0) {
+        if (std::strcmp(key, kKeyNetSoulTradeEnable) == 0) return 1;
+        if (std::strcmp(key, kKeyNetHostAddress) == 0) {
+            return (cfg.network.enableSoulTradeNet && !cfg.network.isHost) ? 1 : 0;
+        }
+        return cfg.network.enableSoulTradeNet ? 1 : 0;
+    }
+
+    const bool ownsCheat = std::strncmp(key, "cheats.", 7) == 0;
+    if (!ownsCheat) return 1;
     if (std::strcmp(key, kKeyCheatsEnable) == 0) return 1;
-    // Every other cheat row depends on the master switch, so the dependency
-    // is visible rather than a silent no-op when it's off. Listed key by key
-    // instead of "any cheats.* key": an unowned cheats.* key still falls
-    // through to the fail-closed 0 below, so a row can never look live
-    // without something behind it.
-    const bool cheatsOn =
-        aria::config::ConfigSystem::Get().GetConfig().cheats.enableCheats;
-    static const char* const kGatedKeys[] = {
+
+    static const char* const kGatedCheats[] = {
         kKeyCheatsInfiniteHp,   kKeyCheatsInfiniteMp,
         kKeyGrantBulletSouls,   kKeyGrantGuardianSouls,
         kKeyGrantEnchantSouls,  kKeyGrantAbilitySouls,
@@ -468,8 +819,61 @@ int AriaUiEnabled(const char* key) {
         kKeyCheatsLevelUpOne,   kKeyCheatsTargetLevel,
         kKeyCheatsSetLevel,
     };
-    for (const char* gated : kGatedKeys) {
-        if (std::strcmp(key, gated) == 0) return cheatsOn ? 1 : 0;
+    for (const char* gated : kGatedCheats) {
+        if (std::strcmp(key, gated) == 0) return cfg.cheats.enableCheats ? 1 : 0;
+    }
+    return 0;
+}
+
+int AriaUiGetText(const char* key, char* buf, std::size_t bufLen) {
+    if (!key || !buf || bufLen == 0) return 0;
+    const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+    if (std::strcmp(key, kKeyAudioMusicPack) == 0) {
+        CopyStringToBuf(cfg.audio.replacementMusicPack, buf, bufLen);
+        return 1;
+    }
+    if (std::strcmp(key, kKeyModsDirectory) == 0) {
+        CopyStringToBuf(cfg.mods.modsDirectory, buf, bufLen);
+        return 1;
+    }
+    if (std::strcmp(key, kKeyRandoSeed) == 0) {
+        CopyStringToBuf(std::to_string(cfg.randomizer.seed), buf, bufLen);
+        return 1;
+    }
+    if (std::strcmp(key, kKeyNetHostAddress) == 0) {
+        CopyStringToBuf(cfg.network.hostAddress, buf, bufLen);
+        return 1;
+    }
+    return 0;
+}
+
+int AriaUiSetText(const char* key, const char* value) {
+    if (!key || !value) return 0;
+    auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+    if (std::strcmp(key, kKeyAudioMusicPack) == 0) {
+        cfg.audio.replacementMusicPack = value;
+        SaveAndPushConfig();
+        return 1;
+    }
+    if (std::strcmp(key, kKeyModsDirectory) == 0) {
+        cfg.mods.modsDirectory = value;
+        SaveAndPushConfig();
+        aria::mods::ModManager::Get().ScanAndLoad(std::filesystem::path(cfg.mods.modsDirectory));
+        return 1;
+    }
+    if (std::strcmp(key, kKeyRandoSeed) == 0) {
+        try {
+            cfg.randomizer.seed = static_cast<uint32_t>(std::stoul(value));
+            SaveAndPushConfig();
+            return 1;
+        } catch (...) {
+            return 0;
+        }
+    }
+    if (std::strcmp(key, kKeyNetHostAddress) == 0) {
+        cfg.network.hostAddress = value;
+        SaveAndPushConfig();
+        return 1;
     }
     return 0;
 }

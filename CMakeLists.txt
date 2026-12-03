@@ -47,11 +47,22 @@ add_library(aria_core STATIC
     src/core/rom_validator.cpp
     src/config/config_system.cpp
     src/input/action_system.cpp
+    src/audio/audio_system.cpp
+    src/audio/audio_decoders.cpp
+    src/mods/mod_manager.cpp
     src/gameplay/cheat_system.cpp
     src/gameplay/grant_system.cpp
+    src/gameplay/practice_randomizer.cpp
     src/gameplay/qol_system.cpp
     src/graphics/adaptive_widescreen.cpp
+    src/graphics/frame_interpolation.cpp
+    src/graphics/hd_dialogue_parser.cpp
+    src/graphics/combat_overlay.cpp
+    src/net/soul_trade_net.cpp
 )
+if(WIN32)
+    target_link_libraries(aria_core PUBLIC ws2_32)
+endif()
 
 # Shards from Recompilation. The BIOS-side generated_bios/ sources are NOT
 # globbed here: gbarecomp's own CMakeLists.txt already links them into
@@ -89,12 +100,14 @@ add_library(aria_shards STATIC ${ARIA_SHARDS})
 if(ANDROID)
     add_library(main SHARED
         src/main.cpp
+        src/audio/sdl_audio_output.cpp
         ${ARIA_SYMBOL_MAPS}
     )
     set(GAME_TARGET main)
 else()
     add_executable(aria_recomp
         src/main.cpp
+        src/audio/sdl_audio_output.cpp
         ${ARIA_SYMBOL_MAPS}
     )
     set(GAME_TARGET aria_recomp)
@@ -122,9 +135,11 @@ if(GBARECOMP_RUNTIME_UI_ROOT AND
     # buildable without an overlay checkout at all.
     target_sources(${GAME_TARGET} PRIVATE
         src/ui/settings_rows.cpp
+        src/ui/feature_overlay.cpp
         src/graphics/display_filters.cpp
         src/graphics/hd_ui_system.cpp
         src/graphics/hd_background_system.cpp
+        src/graphics/combat_overlay_imgui.cpp
     )
     # recomp_target_launcher_ui pins the target to C++17; main.cpp uses C++20
     # (std::string::ends_with), so restore the project standard afterwards.
@@ -234,4 +249,20 @@ add_test(NAME QolSuiteTest COMMAND test_qol_suite)
 add_executable(test_graphics_suite tests/test_graphics_suite.cpp)
 target_link_libraries(test_graphics_suite PRIVATE aria_core gbarecomp_gba)
 add_test(NAME GraphicsSuiteTest COMMAND test_graphics_suite)
+
+add_executable(test_audio_system tests/test_audio_system.cpp)
+target_link_libraries(test_audio_system PRIVATE aria_core)
+add_test(NAME AudioSystemTest COMMAND test_audio_system)
+
+add_executable(test_mod_manager tests/test_mod_manager.cpp)
+target_link_libraries(test_mod_manager PRIVATE aria_core)
+add_test(NAME ModManagerTest COMMAND test_mod_manager)
+
+add_executable(test_practice_randomizer tests/test_practice_randomizer.cpp)
+target_link_libraries(test_practice_randomizer PRIVATE aria_core)
+add_test(NAME PracticeRandomizerTest COMMAND test_practice_randomizer)
+
+add_executable(test_soul_trade_net tests/test_soul_trade_net.cpp)
+target_link_libraries(test_soul_trade_net PRIVATE aria_core)
+add_test(NAME SoulTradeNetTest COMMAND test_soul_trade_net)
 endif()

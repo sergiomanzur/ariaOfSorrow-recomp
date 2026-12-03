@@ -41,7 +41,14 @@ Recompilation is a different engineering approach from emulation, not a strictly
 - **True Adaptive Widescreen**: Dynamic horizontal camera expansion on multi-screen rooms (`+22px` each side) without pillarboxes or pixel stretching, backed by `cvaos` room boundary decoding and metatile lookups, with clean automatic fallback for single-screen rooms, boss fights, cutscenes, and door transitions.
 - **Authentic Display Filters**: Whole-integer scaling (1×–5×), GBA LCD subpixel grid, AGS-001 Frontlit, AGS-101 Backlit, and CRT Aperture Grille scanline filters.
 - **HD Atmospheric Background Pipeline**: High-definition painted Gothic Castlevania scenery (the iconic eclipsed moon with glowing celestial corona, Dracula's Castle spires, and dark storm clouds) with real-time parallax scrolling based on EWRAM camera position, seamless 16:9 widescreen border integration, and an instant on/off toggle via in-game settings (`Graphics -> HD Atmospheric Background`), `B` hotkey, or config (`hd_backgrounds = true/false`), strictly preserving faithful native GBA backgrounds by default (Prime Directive 1).
-- **HD UI & Vectorized Typography**: Crisp anti-aliased vector fonts for dialogue and menus via ImGui, paired with elegant translucent text boxes while preserving original sprite portraits.
+- **HD UI, True Story Dialogue & Vectorized Typography**: Crisp anti-aliased vector fonts and sleek gothic dialogue panels driven directly from `cvaos-decomp`'s `TextWindow_*` / `conversationText` command stream (supporting speaker nameplates, color spans, nested entries, typewriter pacing, and EN/FR/DE Latin-1 accents while keeping character sprite portraits completely unobstructed).
+- **Live Enemy HP Bars, Elemental Weaknesses & Hitbox Viewer**: Opt-in floating enemy HP bars anchored via `gEntityBoxes`, verified elemental weakness (`+0x1A`) / resistance (`+0x1C`) badges (`SLH`, `FIR`, `ICE`, `LIT`, `DRK`, `HLY`, `PSN`, `CRS`, `STN`), and a real-time frame-exact hitbox/hurtbox viewer (`H` hotkey, reading IWRAM `gPlayerAttackRect`, `gPlayerHurtRect`, and `gEntityBoxes`).
+- **P8 Replacement Soundtrack (FLAC / OGG / WAV) & Independent BGM/SFX Mixer**: Full 46-track `constants/songs.h` catalog (`music/<pack>/` auto-discovery + `pack.ini` overrides + P6 mod audio overlays), stereo **FLAC** (`dr_flac`), **Ogg Vorbis** (`stb_vorbis`), and **WAV** (8/16/24/32-bit PCM & 32-bit float) decoding with Vorbis comment `LOOPSTART`/`LOOPLENGTH`/`LOOPEND` and RIFF `smpl` loop points, Catmull-Rom cubic resampling, automatic `SONG_QUIET`/pause ducking via `gMPlayVolume`, and independent Master/BGM/SFX sliders controlling native GBA `gMPlayTrack_0..7` (muting only native BGM while preserving all GBA SFX).
+- **P6 Modding Engine & Virtual Filesystem (`mods/`)**: `mod.json` manifests with SemVer versioning, dependency topological sort & cycle detection, priority-layered VFS asset & audio overrides, safe `cvaos-decomp` function/frame hook dispatch + declarative EWRAM patches, and CRC32-validated atomic mod state serialization with full rollback.
+- **Practice / Speedrun Warper, Konami Developer Debug Menus & Seeded In-Process Randomizer**: 22 verified Boss/Area live warp presets (`RoomJump_SetDestination` + `sAreaRoomTables`), unlocked Konami developer debug menus (`1967`/`2229`/`2739`/`4531` + Master Debug + Stage Select), and a zero-ROM-patching deterministic Enemy / Soul Drop / Item Randomizer (`RoomEntity_Spawn`, `SoulPickup_Create`, `Pickup_CreateItem`) with safe progression logic.
+- **120/144/240+ Hz Sub-Frame Interpolation**: Captures 16.16 fixed-point `entityData[0..0xCF]` and `bgInfo[0..3]` camera scroll between 59.73 Hz logic ticks with automatic room/mode/teleport discontinuity snapping.
+- **Online Soul Trade over TCP/LAN**: Cross-platform non-blocking TCP Host/Client bridge synchronizing the decompiled GBA Multi-SIO link state machine (`sMultiSioSyncState`, `sLinkFrameState`, `REG_SIOCNT`) plus direct overlay soul trading with `sKeySouls` enforcement.
+- **Dual UI Control Surface (Esc Settings + `F10` Quick Feature Overlay)**: Every new feature has synchronized on/off toggles and live controls in both the `Esc` Settings Menu and the tabbed `F10` Interactive Overlay Menu.
 - **Quick Soul / Weapon Loadout Presets ("Dawn of Sorrow" Fix)**: Instant 3-slot loadout switching via `L2/LT`, `Q` hotkey, or `L + Select` without pausing.
 - **Luck Stat Bug Fix**: Mathematically corrected drop rate formula resolving retail GBA division-underflow bug where Luck penalized drops.
 - **Soul Drop Pity Counter**: Deterministic dry-kill tracking guaranteeing a soul drop after a configurable number of kills per enemy.
@@ -56,7 +63,7 @@ Recompilation is a different engineering approach from emulation, not a strictly
 - One-shot grants: all bullet / guardian / enchant / ability souls, all weapons, all armor and accessories, all consumables, and a full map reveal (with automated timestamped backup saves).
 
 **Scaffolded for future phases**:
-- Modding subsystem (P6), HD asset replacement (P7), replacement soundtrack packs (P8), Steam Deck-specific polish (P9), Android target (P10).
+- HD asset replacement pipeline (P7), Steam Deck-specific polish & accessibility (P9).
 
 ---
 
@@ -149,9 +156,9 @@ cmake --build build --target aria_recomp
 # 1. Verify C++ offsets & symbol tables against third_party/cvaos (LoadsOfBytes/cvaos-decomp)
 python scripts/verify_decomp_symbols.py
 
-# 2. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats, QoL, Graphics)
-cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol test_qol_suite test_graphics_suite
-ctest --test-dir build --output-on-failure -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest|QolSuiteTest|GraphicsSuiteTest"
+# 2. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats, QoL, Graphics/Interpolation, Audio FLAC/OGG/WAV, Mods, Practice/Randomizer, Soul Trade TCP)
+cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol test_qol_suite test_graphics_suite test_audio_system test_mod_manager test_practice_randomizer test_soul_trade_net
+ctest --test-dir build --output-on-failure -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest|QolSuiteTest|GraphicsSuiteTest|AudioSystemTest|ModManagerTest|PracticeRandomizerTest|SoulTradeNetTest"
 
 # 3. Recompilation Coverage & Runtime Misses Oracle (asserts 0 misses, 0 interpreted insns)
 python tests/test_misses.py

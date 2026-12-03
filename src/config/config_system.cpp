@@ -94,6 +94,8 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
                 else if (key == "musicVolume") m_config.audio.musicVolume = std::stof(val);
                 else if (key == "sfxVolume") m_config.audio.sfxVolume = std::stof(val);
                 else if (key == "muteOnUnfocused") m_config.audio.muteOnUnfocused = (val == "true" || val == "1");
+                else if (key == "enableCompressedAudio") m_config.audio.enableCompressedAudio = (val == "true" || val == "1");
+                else if (key == "replacementMusicPack") m_config.audio.replacementMusicPack = val;
             } else if (currentSection == "Gameplay") {
                 if (key == "enableQuickLoadouts") m_config.gameplay.enableQuickLoadouts = (val == "true" || val == "1");
                 else if (key == "quickLoadoutSlots") m_config.gameplay.quickLoadoutSlots = std::stoi(val);
@@ -105,6 +107,8 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
                 else if (key == "transparentMiniMap") m_config.gameplay.transparentMiniMap = (val == "true" || val == "1");
                 else if (key == "miniMapOpacity") m_config.gameplay.miniMapOpacity = std::stof(val);
                 else if (key == "enemySoulIndicators") m_config.gameplay.enemySoulIndicators = (val == "true" || val == "1");
+                else if (key == "showEnemyHpBars") m_config.gameplay.showEnemyHpBars = (val == "true" || val == "1");
+                else if (key == "showEnemyWeaknesses") m_config.gameplay.showEnemyWeaknesses = (val == "true" || val == "1");
                 else if (key == "fastDoorTransitions") m_config.gameplay.fastDoorTransitions = (val == "true" || val == "1");
                 else if (key == "fastText") m_config.gameplay.fastText = (val == "true" || val == "1");
                 else if (key == "cutsceneFastForward") m_config.gameplay.cutsceneFastForward = (val == "true" || val == "1");
@@ -119,6 +123,32 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
             } else if (currentSection == "Rewind") {
                 if (key == "enableRewind") m_config.rewind.enableRewind = (val == "true" || val == "1");
                 else if (key == "bufferDurationSeconds") m_config.rewind.bufferDurationSeconds = std::stoi(val);
+            } else if (currentSection == "Developer") {
+                if (key == "showFps") m_config.developer.showFps = (val == "true" || val == "1");
+                else if (key == "showHitboxes") m_config.developer.showHitboxes = (val == "true" || val == "1");
+                else if (key == "showQuickOverlay") m_config.developer.showQuickOverlay = (val == "true" || val == "1");
+            } else if (currentSection == "Mods") {
+                if (key == "enableMods") m_config.mods.enableMods = (val == "true" || val == "1");
+                else if (key == "modsDirectory") m_config.mods.modsDirectory = val;
+                else if (key.rfind("mod.", 0) == 0 && key.size() > 4) {
+                    m_config.mods.modEnabledOverrides[key.substr(4)] = (val == "true" || val == "1");
+                }
+            } else if (currentSection == "Practice") {
+                if (key == "enablePracticeTools") m_config.practice.enablePracticeTools = (val == "true" || val == "1");
+                else if (key == "enableDebugMenus") m_config.practice.enableDebugMenus = (val == "true" || val == "1");
+                else if (key == "selectedWarpPreset") m_config.practice.selectedWarpPreset = std::stoi(val);
+            } else if (currentSection == "Randomizer") {
+                if (key == "enableRandomizer") m_config.randomizer.enableRandomizer = (val == "true" || val == "1");
+                else if (key == "seed") m_config.randomizer.seed = static_cast<uint32_t>(std::stoul(val));
+                else if (key == "randomizeEnemies") m_config.randomizer.randomizeEnemies = (val == "true" || val == "1");
+                else if (key == "randomizeSoulDrops") m_config.randomizer.randomizeSoulDrops = (val == "true" || val == "1");
+                else if (key == "randomizeItemPickups") m_config.randomizer.randomizeItemPickups = (val == "true" || val == "1");
+                else if (key == "safeLogic") m_config.randomizer.safeLogic = (val == "true" || val == "1");
+            } else if (currentSection == "Network") {
+                if (key == "enableSoulTradeNet") m_config.network.enableSoulTradeNet = (val == "true" || val == "1");
+                else if (key == "isHost") m_config.network.isHost = (val == "true" || val == "1");
+                else if (key == "hostAddress") m_config.network.hostAddress = val;
+                else if (key == "port") m_config.network.port = std::stoi(val);
             }
         }
     }
@@ -163,7 +193,9 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     file << "masterVolume = " << m_config.audio.masterVolume << "\n";
     file << "musicVolume = " << m_config.audio.musicVolume << "\n";
     file << "sfxVolume = " << m_config.audio.sfxVolume << "\n";
-    file << "muteOnUnfocused = " << (m_config.audio.muteOnUnfocused ? "true" : "false") << "\n\n";
+    file << "muteOnUnfocused = " << (m_config.audio.muteOnUnfocused ? "true" : "false") << "\n";
+    file << "enableCompressedAudio = " << (m_config.audio.enableCompressedAudio ? "true" : "false") << "\n";
+    file << "replacementMusicPack = " << m_config.audio.replacementMusicPack << "\n\n";
 
     file << "[Gameplay]\n";
     file << "enableQuickLoadouts = " << (m_config.gameplay.enableQuickLoadouts ? "true" : "false") << "\n";
@@ -176,6 +208,8 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     file << "transparentMiniMap = " << (m_config.gameplay.transparentMiniMap ? "true" : "false") << "\n";
     file << "miniMapOpacity = " << m_config.gameplay.miniMapOpacity << "\n";
     file << "enemySoulIndicators = " << (m_config.gameplay.enemySoulIndicators ? "true" : "false") << "\n";
+    file << "showEnemyHpBars = " << (m_config.gameplay.showEnemyHpBars ? "true" : "false") << "\n";
+    file << "showEnemyWeaknesses = " << (m_config.gameplay.showEnemyWeaknesses ? "true" : "false") << "\n";
     file << "fastDoorTransitions = " << (m_config.gameplay.fastDoorTransitions ? "true" : "false") << "\n";
     file << "fastText = " << (m_config.gameplay.fastText ? "true" : "false") << "\n";
     file << "cutsceneFastForward = " << (m_config.gameplay.cutsceneFastForward ? "true" : "false") << "\n";
@@ -191,7 +225,48 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
 
     file << "[Rewind]\n";
     file << "enableRewind = " << (m_config.rewind.enableRewind ? "true" : "false") << "\n";
-    file << "bufferDurationSeconds = " << m_config.rewind.bufferDurationSeconds << "\n";
+    file << "bufferDurationSeconds = " << m_config.rewind.bufferDurationSeconds << "\n\n";
+
+    file << "[Developer]\n";
+    file << "showFps = " << (m_config.developer.showFps ? "true" : "false") << "\n";
+    file << "showHitboxes = " << (m_config.developer.showHitboxes ? "true" : "false") << "\n";
+    file << "showQuickOverlay = " << (m_config.developer.showQuickOverlay ? "true" : "false") << "\n\n";
+
+    file << "[Mods]\n";
+    file << "enableMods = " << (m_config.mods.enableMods ? "true" : "false") << "\n";
+    file << "modsDirectory = " << m_config.mods.modsDirectory << "\n";
+    {
+        std::vector<std::string> keys;
+        keys.reserve(m_config.mods.modEnabledOverrides.size());
+        for (const auto& [modId, _] : m_config.mods.modEnabledOverrides) {
+            keys.push_back(modId);
+        }
+        std::sort(keys.begin(), keys.end());
+        for (const auto& modId : keys) {
+            file << "mod." << modId << " = "
+                 << (m_config.mods.modEnabledOverrides.at(modId) ? "true" : "false") << "\n";
+        }
+    }
+    file << "\n";
+
+    file << "[Practice]\n";
+    file << "enablePracticeTools = " << (m_config.practice.enablePracticeTools ? "true" : "false") << "\n";
+    file << "enableDebugMenus = " << (m_config.practice.enableDebugMenus ? "true" : "false") << "\n";
+    file << "selectedWarpPreset = " << m_config.practice.selectedWarpPreset << "\n\n";
+
+    file << "[Randomizer]\n";
+    file << "enableRandomizer = " << (m_config.randomizer.enableRandomizer ? "true" : "false") << "\n";
+    file << "seed = " << m_config.randomizer.seed << "\n";
+    file << "randomizeEnemies = " << (m_config.randomizer.randomizeEnemies ? "true" : "false") << "\n";
+    file << "randomizeSoulDrops = " << (m_config.randomizer.randomizeSoulDrops ? "true" : "false") << "\n";
+    file << "randomizeItemPickups = " << (m_config.randomizer.randomizeItemPickups ? "true" : "false") << "\n";
+    file << "safeLogic = " << (m_config.randomizer.safeLogic ? "true" : "false") << "\n\n";
+
+    file << "[Network]\n";
+    file << "enableSoulTradeNet = " << (m_config.network.enableSoulTradeNet ? "true" : "false") << "\n";
+    file << "isHost = " << (m_config.network.isHost ? "true" : "false") << "\n";
+    file << "hostAddress = " << m_config.network.hostAddress << "\n";
+    file << "port = " << m_config.network.port << "\n";
 
     return true;
 }
