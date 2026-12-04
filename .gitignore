@@ -1,5 +1,8 @@
 # Compiled binaries and build artifacts
 build/
+build-*/
+dist/
+release-stage/
 bin/
 lib/
 out/

@@ -885,8 +885,24 @@ void ShowErrorMessageBox(const std::string& title, const std::string& message) {
 }
 } // namespace
 #else
+#if !defined(__ANDROID__) && defined(GBARECOMP_RUNTIME_UI)
+#include "launcher_files.h"
+#endif
 namespace {
-std::string PromptUserForRom() { return ""; }
+std::string PromptUserForRom() {
+#if !defined(__ANDROID__) && defined(GBARECOMP_RUNTIME_UI)
+    if (launcher_native_file_picker_available()) {
+        static const char* const kPatterns[] = {"*.gba"};
+        char buf[4096] = {};
+        if (launcher_pick_file("Select Castlevania: Aria of Sorrow (USA) GBA ROM",
+                               kPatterns, 1, "Game Boy Advance ROMs (*.gba)",
+                               buf, sizeof(buf))) {
+            return std::string(buf);
+        }
+    }
+#endif
+    return "";
+}
 void ShowErrorMessageBox(const std::string& title, const std::string& message) {
 #if defined(__ANDROID__) || defined(GBARECOMP_HAVE_SDL2)
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message.c_str(), nullptr);
@@ -922,6 +938,12 @@ std::filesystem::path ExecutableDir(const char* argv0) {
             return std::filesystem::path(buf).parent_path();
         }
         buf.resize(buf.size() * 2);        // path longer than the buffer
+    }
+#elif defined(__linux__)
+    std::error_code ec;
+    const auto selfExe = std::filesystem::read_symlink("/proc/self/exe", ec);
+    if (!ec && selfExe.has_parent_path()) {
+        return selfExe.parent_path();
     }
 #endif
     if (argv0 && *argv0) {
@@ -1491,8 +1513,41 @@ int main(int argc, char* argv[]) {
     }
 #endif
 
+#ifndef ARIA_RECOMP_VERSION
+#define ARIA_RECOMP_VERSION "0.9.0"
+#endif
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "--version" || arg == "-v") {
+            std::cout << "AriaRecomp v" << ARIA_RECOMP_VERSION << "\n";
+            return 0;
+        }
+        if (arg == "--help" || arg == "-h") {
+            std::cout << "AriaRecomp v" << ARIA_RECOMP_VERSION
+                      << " — Native static recompilation of Castlevania: Aria of Sorrow (USA)\n\n"
+                      << "Usage: aria_recomp [options] [path/to/rom.gba]\n\n"
+                      << "Options:\n"
+                      << "  --rom <path>       Path to Castlevania: Aria of Sorrow (USA) GBA ROM\n"
+                      << "  --bios <path>      Optional custom GBA BIOS image (cleanroom BIOS is auto-generated)\n"
+                      << "  --no-window        Run headlessly without opening a window\n"
+                      << "  --frames <N>       Run for N frames and exit (headless/testing)\n"
+                      << "  --version, -v      Print version and exit\n"
+                      << "  --help, -h         Show this help message and exit\n\n"
+                      << "In-game Hotkeys:\n"
+                      << "  Esc                Settings Menu\n"
+                      << "  F10                Interactive Feature Overlay\n"
+                      << "  F11                Performance Profiler HUD\n"
+                      << "  F12                Visual Save-State Browser (10 slots)\n"
+                      << "  N / Shift+M        Interactive Castle Completionist Map\n"
+                      << "  M / Q / B / H      Mini-Map / Loadout / HD Background / Hitboxes\n"
+                      << "  Ctrl+S             Native SRAM Save Anywhere\n";
+            return 0;
+        }
+    }
+
     std::cout << "====================================================\n";
-    std::cout << "  AriaRecomp - Modernized PC Port of Aria of Sorrow \n";
+    std::cout << "  AriaRecomp v" << ARIA_RECOMP_VERSION << " - Modernized PC Port of Aria of Sorrow\n";
     std::cout << "====================================================\n";
 
     // 1. Load Centralized Configuration

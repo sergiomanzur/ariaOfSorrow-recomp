@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
-project(AriaRecomp VERSION 0.1.0 LANGUAGES C CXX)
+project(AriaRecomp VERSION 0.9.0 LANGUAGES C CXX)
+
+add_compile_definitions(ARIA_RECOMP_VERSION="${PROJECT_VERSION}")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

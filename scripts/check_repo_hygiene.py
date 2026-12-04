@@ -51,6 +51,8 @@ PROHIBITED_TOP_DIRS = {
     "hd_dumps",
     "recomp_cache",
     "build",
+    "dist",
+    "release-stage",
     "shards",
     "generated",
 }
@@ -80,7 +82,7 @@ def check_legal_and_tracked_files() -> list[str]:
         parts = norm.split("/")
         top = parts[0]
 
-        if top in PROHIBITED_TOP_DIRS or top.startswith("recomp_cache"):
+        if top in PROHIBITED_TOP_DIRS or top.startswith("recomp_cache") or top.startswith("build-"):
             errors.append(f"Prohibited directory tracked in git: {norm}")
             continue
 
