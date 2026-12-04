@@ -1,0 +1,133 @@
+name: AriaRecomp CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+    branches: [master, main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene-and-symbols:
+    name: Hygiene, Patches & Decomp Symbols
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Verify submodule patches apply cleanly
+        run: |
+          python3 scripts/apply_submodule_patches.py --check
+          python3 scripts/apply_submodule_patches.py
+          python3 scripts/apply_submodule_patches.py --check --require-applied
+
+      - name: Run repository hygiene and decomp symbol audit
+        run: python3 scripts/check_repo_hygiene.py --require-applied
+
+      - name: Syntax-check patched recomp-ui launcher_files.c (Linux & Android guards)
+        run: |
+          cc -std=c11 -Wall -Wextra -fsyntax-only \
+            -Ithird_party/recomp-ui/src \
+            -Ithird_party/recomp-ui/src/common \
+            third_party/recomp-ui/src/common/launcher_files.c
+          cc -std=c11 -Wall -Wextra -D__ANDROID__ -fsyntax-only \
+            -Ithird_party/recomp-ui/src \
+            -Ithird_party/recomp-ui/src/common \
+            third_party/recomp-ui/src/common/launcher_files.c
+
+  build-and-test:
+    name: Build & Unit Tests (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux (GCC)
+            os: ubuntu-latest
+            platform: linux
+          - name: macOS (Apple Clang)
+            os: macos-latest
+            platform: macos
+          - name: Windows (MSYS2 MinGW-w64)
+            os: windows-latest
+            platform: windows
+
+    steps:
+      - name: Checkout repository and submodules
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Apply tracked submodule patches
+        shell: bash
+        run: |
+          if [[ "${OSTYPE:-}" == msys* || "${OSTYPE:-}" == cygwin* ]]; then
+            PYTHON="$(command -v python || command -v python3)"
+          else
+            PYTHON="$(command -v python3 || command -v python)"
+          fi
+          "$PYTHON" scripts/apply_submodule_patches.py
+          "$PYTHON" scripts/apply_submodule_patches.py --check --require-applied
+
+      # ── Linux (Ubuntu + GCC + Ninja + SDL2) ───────────────────────────────
+      - name: Install Linux build dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libsdl2-dev fonts-dejavu-core
+
+      - name: Configure, build & test (Linux)
+        if: matrix.platform == 'linux'
+        run: |
+          cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+          cmake --build build --target gbarecomp_runtime gba_recompile --parallel
+          ctest --test-dir build -R "Test$" --output-on-failure
+
+      # ── macOS (Apple Silicon + Clang + Ninja + Homebrew SDL2) ─────────────
+      - name: Install macOS build dependencies
+        if: matrix.platform == 'macos'
+        run: brew install ninja sdl2
+
+      - name: Configure, build & test (macOS)
+        if: matrix.platform == 'macos'
+        run: |
+          cmake -B build -S . -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+          cmake --build build --parallel
+          cmake --build build --target gbarecomp_runtime gba_recompile --parallel
+          ctest --test-dir build -R "Test$" --output-on-failure
+
+      # ── Windows (MSYS2 MinGW-w64 GCC + Ninja + SDL2) ──────────────────────
+      - name: Set up MSYS2 MinGW-w64 toolchain
+        if: matrix.platform == 'windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            git
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-SDL2
+
+      - name: Configure, build & test (Windows)
+        if: matrix.platform == 'windows'
+        shell: msys2 {0}
+        run: |
+          MINGW_WIN="$(cygpath -m "$MINGW_PREFIX")"
+          cmake -B build -S . -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="$MINGW_WIN" \
+            -DGBARECOMP_MINGW_PREFIX_UNIX="$MINGW_PREFIX"
+          cmake --build build --parallel
+          cmake --build build --target gbarecomp_runtime gba_recompile --parallel
+          ctest --test-dir build -R "Test$" --output-on-failure

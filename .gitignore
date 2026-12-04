@@ -30,6 +30,7 @@ Testing/
 *.sav
 *.srm
 *.patch
+!patches/*.patch
 *.ips
 *.ups
 *.bps
@@ -37,6 +38,7 @@ rom/
 bios/
 extracted_assets/
 hd_extracted/
+hd_dumps/
 
 # IDE / Editor configuration
 .vscode/
@@ -61,6 +63,8 @@ recomp_out/
 # local paths; regenerated automatically — see README)
 *.state
 aria_config.ini
+aria_achievements.json
+aria_seen_cutscenes.txt
 bios.cfg
 rom.cfg
 

@@ -505,6 +505,9 @@ int main() {
                      fs::path("C:/Windows/Fonts/georgia.ttf"),
                      fs::path("C:/Windows/Fonts/segoeui.ttf"),
                      fs::path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+                     fs::path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+                     fs::path("/usr/share/fonts/truetype/freefont/FreeSans.ttf"),
+                     fs::path("/System/Library/Fonts/Supplemental/Arial.ttf"),
                      fs::path("/System/Library/Fonts/Helvetica.ttc")}) {
                 if (fs::exists(cand, ec)) {
                     realTtf = cand;

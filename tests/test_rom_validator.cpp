@@ -1,3 +1,4 @@
+#undef NDEBUG
 #include <iostream>
 #include <cassert>
 #include "../src/core/rom_validator.hpp"

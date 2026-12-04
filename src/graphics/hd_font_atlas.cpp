@@ -9,7 +9,7 @@
 
 #define STBTT_STATIC
 #define STB_TRUETYPE_IMPLEMENTATION
-#include "../../third_party/recomp-ui/src/third_party/stb_truetype.h"
+#include "third_party/recomp-ui/src/third_party/stb_truetype.h"
 
 namespace aria::graphics {
 namespace {

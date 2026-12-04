@@ -6,6 +6,28 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+if(MSVC)
+    add_compile_options(/utf-8)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
+endif()
+
+find_package(Threads REQUIRED)
+
+# Warn early if tracked submodule patches have not been applied yet.
+set(_ARIA_GBARECOMP_RT "${CMAKE_CURRENT_SOURCE_DIR}/third_party/gbarecomp/src/runtime/runtime.cpp")
+if(EXISTS "${_ARIA_GBARECOMP_RT}")
+    file(READ "${_ARIA_GBARECOMP_RT}" _ARIA_GBARECOMP_RT_SRC)
+    string(FIND "${_ARIA_GBARECOMP_RT_SRC}" "opts.framebuffer_post_process" _ARIA_FB_HOOK_POS)
+    if(_ARIA_FB_HOOK_POS EQUAL -1)
+        message(WARNING
+            "AriaRecomp: tracked submodule patches do not appear to be applied. "
+            "Run `python3 scripts/apply_submodule_patches.py` before building.")
+    endif()
+    unset(_ARIA_GBARECOMP_RT_SRC)
+    unset(_ARIA_FB_HOOK_POS)
+endif()
+unset(_ARIA_GBARECOMP_RT)
+
 if(ANDROID)
     set(SDL_STATIC OFF CACHE BOOL "Build SDL static library" FORCE)
     set(SDL_SHARED ON CACHE BOOL "Build SDL shared library" FORCE)
@@ -67,6 +89,7 @@ add_library(aria_core STATIC
     src/platform/diagnostics.cpp
     src/state/save_state_browser.cpp
 )
+target_link_libraries(aria_core PUBLIC Threads::Threads)
 if(WIN32)
     target_link_libraries(aria_core PUBLIC ws2_32)
 endif()

@@ -1,0 +1,28 @@
+diff --git a/src/runtime/runtime.cpp b/src/runtime/runtime.cpp
+index 9205c13..9ec8186 100644
+--- a/src/runtime/runtime.cpp
++++ b/src/runtime/runtime.cpp
+@@ -3273,6 +3273,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                                    bus.io().raw(), bus.vram_ptr(), bus.oam_ptr(),
+                                    bus.pal_ptr());
+                     }
++                    if (opts.framebuffer_post_process) {
++                        opts.framebuffer_post_process(live_fb.data(),
++                            static_cast<int>(ppu.render_width()),
++                            static_cast<int>(ppu.render_height()));
++                    }
+                 }
+                 if (phase_active) fp_t1 = FramePhaseRing::now_ns();
+                 if (present_frame) win.present(live_fb.data());
+@@ -3655,6 +3660,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                                    bus.io().raw(), bus.vram_ptr(), bus.oam_ptr(),
+                                    bus.pal_ptr());
+                     }
++                    if (opts.framebuffer_post_process) {
++                        opts.framebuffer_post_process(live_fb.data(),
++                            static_cast<int>(ppu.render_width()),
++                            static_cast<int>(ppu.render_height()));
++                    }
+                 }
+                 if (phase_active) fp_t1 = FramePhaseRing::now_ns();
+                 if (present_frame) win.present(live_fb.data());

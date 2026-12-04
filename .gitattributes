@@ -1,0 +1,4 @@
+# Enforce LF line endings for unified diff patches and shell scripts so
+# `git apply` and bash work consistently across Windows, Linux, and macOS.
+patches/*.patch text eol=lf
+*.sh text eol=lf

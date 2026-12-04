@@ -84,6 +84,7 @@ private:
     ActionSystem();
     ~ActionSystem() = default;
 
+    uint32_t m_pendingActionMask = 0;
     uint32_t m_currentActionMask = 0;
     uint32_t m_previousActionMask = 0;
 

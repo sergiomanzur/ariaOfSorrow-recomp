@@ -98,19 +98,20 @@ Detailed documentation of each phase:
 
 ### Prerequisites
 - CMake ≥ 3.20
-- A C++20 compiler (this project is developed against MinGW-w64 g++ on Windows; MSVC and Linux/macOS toolchains should work but are less exercised)
+- A C++20 compiler (CI tests Linux GCC, macOS Apple Clang, and Windows MSYS2 MinGW-w64)
 - [Ninja](https://ninja-build.org/) (recommended) or another CMake-supported generator
 - SDL2 development libraries
-- Git (for submodules)
+- Git (for submodules) and Python 3 (for submodule patches, symbol/hygiene checks, and asset/test scripts)
 
 ### Clone and build
 
 ```sh
 git clone --recurse-submodules <this-repo-url> ariaOfSorrow-recomp
 cd ariaOfSorrow-recomp
+python3 scripts/apply_submodule_patches.py
 ```
 
-If you cloned without `--recurse-submodules`, run `git submodule update --init --recursive` before continuing.
+If you cloned without `--recurse-submodules`, run `git submodule update --init --recursive` before applying patches. See [patches/README.md](patches/README.md) for details on the tracked `third_party/gbarecomp` and `third_party/recomp-ui` patches (`--status`, `--check`, `--revert`).
 
 **Recompile your own ROM.** `recomp_out/` — the native C++ translation of the game's code — is never committed to this repository: it would embed a translation of Konami's copyrighted machine code. You generate it yourself, once, from your own legally-dumped ROM:
 
@@ -157,13 +158,15 @@ cmake --build build --target aria_recomp
 
 ### Running the test suite
 
-```sh
-# 1. Verify C++ offsets & symbol tables against third_party/cvaos (LoadsOfBytes/cvaos-decomp)
-python scripts/verify_decomp_symbols.py
+GitHub Actions CI (`.github/workflows/ci.yml`) automatically verifies the hygiene/symbol audit and builds + runs all 14 C++ unit tests on **Linux (GCC)**, **macOS (Apple Clang)**, and **Windows (MSYS2 MinGW-w64)** on every push and pull request.
 
-# 2. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats, QoL, Graphics/Interpolation, Audio FLAC/OGG/WAV, Mods, Practice/Randomizer, Soul Trade TCP, P9 Accessibility/Achievements/Diagnostics, P7 HD Asset Packs, Visual Save-State Browser & Retry/Save QoL, Interactive Castle Completionist Tracker)
-cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol test_qol_suite test_graphics_suite test_audio_system test_mod_manager test_practice_randomizer test_soul_trade_net test_p9_polish test_hd_asset_pack test_save_browser_qol test_castle_tracker
-ctest --test-dir build --output-on-failure -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest|QolSuiteTest|GraphicsSuiteTest|AudioSystemTest|ModManagerTest|PracticeRandomizerTest|SoulTradeNetTest|P9PolishTest|HdAssetPackTest|SaveBrowserQolTest|CastleTrackerTest"
+```sh
+# 1. Repository hygiene, legal boundary, submodule patch integrity, and decomp symbol audit
+python3 scripts/check_repo_hygiene.py --require-applied
+
+# 2. C++ Host Unit Tests (14 suites — builds and runs without a ROM)
+cmake --build build --parallel
+ctest --test-dir build --output-on-failure -R "Test$"
 
 # 3. Recompilation Coverage & Runtime Misses Oracle (asserts 0 misses, 0 interpreted insns)
 python tests/test_misses.py
@@ -204,12 +207,17 @@ aria_recomp.exe --no-window --frames 600   # headless, e.g. for CI
 ## Repository layout
 
 ```
+.github/workflows/      Cross-platform GitHub Actions CI (Linux/macOS/Windows builds,
+                        all 14 C++ unit tests, patch checks, and decomp symbol audits)
 src/                    AriaRecomp's own code: ROM validation, config system,
-                        input remapping, cheats/QoL, main()
+                        input remapping, cheats/QoL, P6–P9 systems, main()
 symbols/                Verified memory-layout header + GBARecomp ELF symbol overlays
                         generated from LoadsOfBytes/cvaos-decomp
-scripts/                Decomp symbol sync (build_decomp_symbols.sh) and offset
-                        verification (verify_decomp_symbols.py)
+patches/                Tracked unified diffs applied to pinned third_party/ submodules
+                        via scripts/apply_submodule_patches.py
+scripts/                Submodule patcher (apply_submodule_patches.py), repo hygiene
+                        audit (check_repo_hygiene.py), decomp symbol sync & audit,
+                        and P7 ROM asset extractor (extract_rom_assets.py)
 recomp_out/             Generated at build time from your own ROM — never committed
 third_party/gbarecomp/  The static-recompilation engine + runtime (submodule, fork
                         with two upstreamed-but-not-yet-merged fixes: VBlank sync

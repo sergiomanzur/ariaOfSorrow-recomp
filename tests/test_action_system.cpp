@@ -1,3 +1,4 @@
+#undef NDEBUG
 #include <cassert>
 #include <iostream>
 #include "input/action_system.hpp"

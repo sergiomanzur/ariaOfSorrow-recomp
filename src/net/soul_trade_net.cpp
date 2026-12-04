@@ -61,9 +61,21 @@ bool SetNonBlocking(NativeSocket s) {
     if (flags < 0) return false;
     return fcntl(s, F_SETFL, flags | O_NONBLOCK) == 0;
 }
+void SuppressSigpipe(NativeSocket s) {
+#if defined(SO_NOSIGPIPE)
+    int opt = 1;
+    setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &opt, sizeof(opt));
+#else
+    (void)s;
+#endif
+}
 bool LastErrorWouldBlock() {
     return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINPROGRESS;
 }
+#endif
+
+#if defined(_WIN32)
+void SuppressSigpipe(NativeSocket) {}
 #endif
 
 constexpr uintptr_t kInvalidHandle = ~static_cast<uintptr_t>(0);
@@ -232,9 +244,14 @@ bool SoulTradeNet::ConnectToHost(const std::string& host, uint16_t port) {
 
     int nodelay = 1;
     setsockopt(cs, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+    SuppressSigpipe(cs);
     SetNonBlocking(cs);
 
+#if defined(_WIN32)
     const int rc = connect(cs, res->ai_addr, static_cast<int>(res->ai_addrlen));
+#else
+    const int rc = connect(cs, res->ai_addr, res->ai_addrlen);
+#endif
     freeaddrinfo(res);
 
     m_isHost = false;
@@ -281,6 +298,7 @@ void SoulTradeNet::PollNetwork() {
             int nodelay = 1;
             setsockopt(accepted, IPPROTO_TCP, TCP_NODELAY,
                        reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+            SuppressSigpipe(accepted);
             SetNonBlocking(accepted);
             m_peerSocket = FromNative(accepted);
             m_state = LinkConnectionState::Connected;
@@ -404,9 +422,14 @@ bool SoulTradeNet::SendFramedPacket(PacketType type, const uint8_t* payload, uin
     }
 
     const size_t total = kHeaderSize + len;
+#if defined(MSG_NOSIGNAL)
+    constexpr int sendFlags = MSG_NOSIGNAL;
+#else
+    constexpr int sendFlags = 0;
+#endif
     const int sent = static_cast<int>(send(ToNative(m_peerSocket),
                                            reinterpret_cast<const char*>(frame),
-                                           static_cast<int>(total), 0));
+                                           static_cast<int>(total), sendFlags));
     if (sent == static_cast<int>(total)) {
         ++m_packetsSent;
         return true;

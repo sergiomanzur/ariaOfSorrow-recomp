@@ -35,6 +35,7 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 - [x] Complete Phase 2 static recompilation formalization: modeled all 46 jump tables (762 entries), eliminated m4a 0x080DA558 overlap warning, verified 0 auto jump tables and 0 compiler warnings.
 - [x] Complete Phase 3 static recompilation sweeps: enabled `static_resume_all` (92,268 interior resume aliases), added 4 in-game function roots and 47th jump table, verified 0 misses across Soma, Julius, Boss Rush, and Audio sweeps.
 - [x] Integrate `LoadsOfBytes/cvaos-decomp` (100% byte-matching USA C decompilation) as `third_party/cvaos` upstream: built full GBARecomp ELF symbol overlay (`symbols/imported_symbols.tsv` with 3,635 named functions, `symbols/imported_data_symbols.tsv` with 303 named data symbols, `symbols/A2CE_symbols.toml` ROM data ranges), expanding AOT static coverage to 51,543 functions and 362,677 interior resume aliases with live TCP symbol resolution, plus `scripts/build_decomp_symbols.sh` and `scripts/verify_decomp_symbols.py`.
+- [x] Formalize tracked submodule patches (`patches/`, `scripts/apply_submodule_patches.py`), automated repository hygiene/legal audit (`scripts/check_repo_hygiene.py`), and cross-platform GitHub Actions CI (`.github/workflows/ci.yml`: Linux GCC, macOS Apple Clang, and Windows MSYS2 MinGW-w64 building `aria_core`, `gbarecomp_runtime`, `gba_recompile`, and running all 14 C++ unit tests + decomp symbol & patch audits).
 - [x] Establish basic ROM boot cycle, interrupt dispatch, and PPU scanline sync.
 
 ### P1 — Full-Game Compatibility

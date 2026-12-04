@@ -63,6 +63,7 @@ void ActionSystem::Initialize(const aria::config::ControlsConfig& config) {
 
 void ActionSystem::Update() {
     m_previousActionMask = m_currentActionMask;
+    m_currentActionMask = m_pendingActionMask;
 
     // Trigger registered hotkey callbacks for just-pressed actions
     for (const auto& [action, callback] : m_hotkeyCallbacks) {
@@ -111,13 +112,14 @@ void ActionSystem::SetActionState(Action action, bool pressed) {
     if (action == Action::None || action >= Action::Count) return;
     uint32_t bit = (1u << static_cast<uint32_t>(action));
     if (pressed) {
-        m_currentActionMask |= bit;
+        m_pendingActionMask |= bit;
     } else {
-        m_currentActionMask &= ~bit;
+        m_pendingActionMask &= ~bit;
     }
 }
 
 void ActionSystem::ClearAllActions() {
+    m_pendingActionMask = 0;
     m_currentActionMask = 0;
     m_previousActionMask = 0;
 }

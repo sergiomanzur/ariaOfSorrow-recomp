@@ -1,0 +1,75 @@
+diff --git a/src/common/launcher_files.c b/src/common/launcher_files.c
+index aa9b491..3ac8524 100644
+--- a/src/common/launcher_files.c
++++ b/src/common/launcher_files.c
+@@ -73,7 +73,7 @@ static int launcher_reject_if_pattern_mismatch(const char* title,
+     return 1;
+ }
+ 
+-#if defined(__linux__)
++#if defined(__linux__) && !defined(__ANDROID__)
+ #include <ctype.h>
+ #include <errno.h>
+ #include <fcntl.h>
+@@ -429,10 +429,12 @@ static int linux_pick_folder(const char* title, char* out, size_t out_cap) {
+     }
+     return -1;
+ }
+-#endif /* __linux__ */
++#endif /* __linux__ && !__ANDROID__ */
+ 
+ bool launcher_native_file_picker_available(void) {
+-#if defined(__linux__)
++#if defined(__ANDROID__)
++    return false;
++#elif defined(__linux__)
+     return linux_have_cmd("zenity") || linux_have_cmd("kdialog");
+ #else
+     return true;
+@@ -443,7 +445,9 @@ bool launcher_pick_rom(char* out_path, size_t out_cap) {
+     if (!out_path || out_cap == 0) return false;
+     out_path[0] = '\0';
+ 
+-#if defined(__linux__)
++#if defined(__ANDROID__)
++    return false;
++#elif defined(__linux__)
+     {
+         const int r = linux_pick_open("Select game file", NULL, 0, NULL,
+                                       out_path, out_cap);
+@@ -471,7 +475,10 @@ bool launcher_pick_folder(const char* title, char* out_path, size_t out_cap) {
+     if (!out_path || out_cap == 0) return false;
+     out_path[0] = '\0';
+ 
+-#if defined(__linux__)
++#if defined(__ANDROID__)
++    (void)title;
++    return false;
++#elif defined(__linux__)
+     {
+         const int r = linux_pick_folder(title, out_path, out_cap);
+         if (r >= 0) return r == 1; /* ok or cancel — never fall through to tinyfd */
+@@ -491,7 +498,10 @@ int launcher_try_pick_file(const char* title, const char* const* patterns,
+     if (!out_path || out_cap == 0) return -1;
+     out_path[0] = '\0';
+ 
+-#if defined(__linux__)
++#if defined(__ANDROID__)
++    (void)title; (void)patterns; (void)num_patterns; (void)desc;
++    return -1;
++#elif defined(__linux__)
+     {
+         const int r = linux_pick_open(title, patterns, num_patterns, desc,
+                                       out_path, out_cap);
+@@ -530,7 +540,10 @@ bool launcher_pick_save_file(const char* title, const char* const* patterns, int
+     if (!out_path || out_cap == 0) return false;
+     out_path[0] = '\0';
+ 
+-#if defined(__linux__)
++#if defined(__ANDROID__)
++    (void)title; (void)patterns; (void)num_patterns; (void)desc;
++    return false;
++#elif defined(__linux__)
+     {
+         const int r = linux_pick_save(title, patterns, num_patterns, desc,
+                                       out_path, out_cap);
