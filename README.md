@@ -1,6 +1,12 @@
 # AriaRecomp
 
-A native PC port of **Castlevania: Aria of Sorrow (USA)** built by **static recompilation**: instead of emulating a Game Boy Advance at runtime, a tool translates the game's own ARM7TDMI machine code, function by function, into native C++ once, ahead of time. The result links into an ordinary executable that runs the game directly on your CPU — no BIOS to dump, no ROM bytes embedded anywhere in this repository.
+[![CI](https://github.com/sergiomanzur/ariaOfSorrow-recomp/actions/workflows/ci.yml/badge.svg)](https://github.com/sergiomanzur/ariaOfSorrow-recomp/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sergiomanzur/ariaOfSorrow-recomp)](https://github.com/sergiomanzur/ariaOfSorrow-recomp/releases/latest)
+[![Support on Ko-fi](https://img.shields.io/badge/Ko--fi-Support%20Development-FF5E5B?logo=ko-fi&logoColor=white)](https://ko-fi.com/sergiomanzur)
+
+A native PC & Android port of **Castlevania: Aria of Sorrow (USA)** built by **static recompilation**: instead of emulating a Game Boy Advance at runtime, a tool translates the game's own ARM7TDMI machine code, function by function, into native C++ once, ahead of time. The result links into an ordinary executable that runs the game directly on your CPU — no BIOS to dump, no ROM bytes embedded anywhere in this repository.
+
+> **Latest Release**: Download prebuilt packages for **Windows x64**, **Linux x86_64**, and **Android ARM64** on the [Releases page](https://github.com/sergiomanzur/ariaOfSorrow-recomp/releases/latest), or read the full history in [CHANGELOG.md](CHANGELOG.md).
 
 **Recompilation Status**: Full static ahead-of-time (AOT) recompilation has been completed and verified across all gameplay modes (Soma Campaign, Julius Belmont Mode, Boss Rush Mode, and Endings/Staff Roll). Runtime misses and interpreted instructions have been driven to **zero** (0). See [Recompilation coverage](#recompilation-coverage) for the full measurements and phase breakdown.
 
@@ -228,6 +234,16 @@ third_party/cvaos/      100% byte-matching Castlevania: Aria of Sorrow (USA) C
 tests/                  C++ unit tests + Python integration/regression tests
 docs/                   Design specs written during development
 ```
+
+## Support the project
+
+If you enjoy **AriaRecomp** and would like to support ongoing development, you can buy me a coffee on Ko-fi:
+
+[![Support on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/sergiomanzur)
+
+👉 **[https://ko-fi.com/sergiomanzur](https://ko-fi.com/sergiomanzur)**
+
+*Donations are completely voluntary personal tips — AriaRecomp is and will always remain free and noncommercial (see [Legal](#legal--read-this-first)).*
 
 ## Acknowledgments
 

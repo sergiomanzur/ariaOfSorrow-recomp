@@ -1,0 +1,74 @@
+# Changelog
+
+All notable changes to **AriaRecomp** are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+---
+
+## [Unreleased]
+
+- Nothing yet.
+
+---
+
+## [0.9.0] - 2026-12-04
+
+First public pre-1.0 multi-platform milestone release for **Windows (x64)**, **Linux (x86_64)**, and **Android (ARM64)**, completing all roadmap phases **P0–P10**.
+
+### Added
+
+#### Core Recompilation & Decompilation Integration (P0–P1)
+- **100% Pure Static Execution**: Completed Phases 1–4 of static recompilation (`51,543` statically compiled functions, `362,677` interior resume points, `47` formalized jump tables + `222` decomp-seeded tables, `0` cartridge/RAM runtime misses, `0` interpreted instructions across Soma Campaign, Hard Mode, Julius Mode, Boss Rush, and all 3 endings).
+- **`LoadsOfBytes/cvaos-decomp` Upstream Integration**: Switched `third_party/cvaos` to the 100% byte-matching USA C decompilation with full ELF symbol overlays (`3,635` named functions, `303` named data symbols, ROM data ranges), live TCP debugger symbol resolution, `scripts/build_decomp_symbols.sh`, and `scripts/verify_decomp_symbols.py`.
+- **Cleanroom BIOS & ROM Validation**: Cryptographic USA v1.0 SHA-1/MD5 validator (`rom_validator.cpp`) and automatic cleanroom BIOS stub synthesis with zero Nintendo/Konami copyrighted assets in the repository.
+
+#### Display, Widescreen & P7 HD Asset Replacement Pipeline (P2, P4, P7)
+- **Authentic 3:2 & True Adaptive Widescreen**: Restored authentic 240×160 (3:2) presentation at 4× integer scale (960×640) alongside dynamic horizontal camera expansion (16:9 / 16:10) backed by `cvaos` room metadata and metatile decoding, with clean automatic fallback for single-screen rooms, boss arenas, transitions, and cutscenes.
+- **Authentic Display Filters**: Whole-integer scaling (1×–5×), GBA LCD subpixel grid, AGS-001 Frontlit, AGS-101 Backlit, and CRT Aperture Grille scanlines.
+- **120/144/240+ Hz Sub-Frame Interpolation**: Captures 16.16 fixed-point `entityData` and `bgInfo` camera scroll between 59.7275 Hz logic ticks with automatic room/mode/teleport discontinuity snapping.
+- **HD Atmospheric Background & Story Dialogue**: Toggleable parallax eclipsed-moon background (`B`) and crisp HD story dialogue decoded live from `conversationText` / `sTextEntries` (speaker nameplates, color spans, nested entries, EN/FR/DE Latin-1 accents) while keeping portraits unobstructed.
+- **P7 Modular HD Asset Replacement Pipeline**:
+  - Zero-dependency ROM asset extractor & FNV-1a 64-bit hash generator (`scripts/extract_rom_assets.py`) covering all 12 castle areas, 343 rooms, 117 unique BG tilesets, 22,009 tiles, UI banners, and fonts, with `--dump-png` and `--scaffold-pack`.
+  - GPU-cached native-resolution PNG/TGA/BMP texture engine (`hd_asset_pack.cpp`, `hd_asset_renderer.cpp`) with custom atlas sub-rects, `SpriteFrame::originX/Y` pivot preservation, `gObjAffine` rotation/scale, P6 Mod VFS integration, and live OAM dumper (`hd_dumps/`).
+  - **Native GBA OAM Sprite Masking**: Frame-synchronous `Obj_TransferToOam` (`0x0803E594`) shadow-OAM masking (`affineMode = 2`, preserving `affineParam`) suppressing low-res native GBA sprites underneath HD replacements.
+  - **Real TrueType (`.ttf`/`.otf`) & Bitmap Font Engine**: `stb_truetype` GPU-cached font atlas (`hd_font_atlas.cpp`, `hd_font_renderer.cpp`) supporting 191 ASCII + Latin-1 glyphs, 2×2 oversampling, kerning, `fonts/` auto-discovery, and live hot-reloading.
+
+#### Save States, Quality of Life, Completionist Tools & Cheats (P3, P5)
+- **Visual Save-State Browser (`F12` + `F10` Tab 10)**: 10-slot GPU thumbnail card grid capturing live PNG screenshots and rich Aria metadata (Area/Room, Character, Difficulty, Level, HP/MP, Soul %, Map %, IGT, Boss Fight badge, editable slot notes) alongside 10-second deterministic rewind.
+- **Interactive Castle Completionist Map & Bestiary/Soul Tracker (`N` / `Shift+M` + `F10` Tab 12)**: Zoomable/pannable 64×35 Dracula's Castle + Chaotic Realm atlas parsed live from ROM (`343` rooms, `848` cells, `113` enemies, `120` souls, `121` static pickups) with live progress bars, secret-wall highlights, room inspector, click-to-highlight spawn rooms, and optional Practice Warp.
+- **Modern QoL Suite**:
+  - 3-slot Quick Soul/Weapon Loadouts (`Q` / `L2` / `L+Select`)
+  - Infamous Luck stat bug fix & deterministic Soul Drop Pity Counter
+  - Transparent Mini-Map HUD (`M`) & live Enemy Soul Possession Indicators (`1/9`)
+  - Floating Enemy HP Bars, elemental weakness/resistance badges, and frame-exact Hitbox/Hurtbox Viewer (`H`)
+  - Death & Boss Quick Retry (preserving scripted Chaos event)
+  - Native Retail SRAM Save Anywhere (`Ctrl+S`) & Auto-Save on Room Change
+  - Fast Room Transitions, Fast Text, Skip Boot/Intro Logos, and persistent Skip Seen Cutscenes
+- **Practice / Speedrun Warper, Konami Debug Menus & Seeded In-Process Randomizer**: 22 verified Boss/Area warp presets, unlocked hidden Konami developer debug menus (`1967`/`2229`/`2739`/`4531` + Master Debug + Stage Select), and deterministic Enemy/Soul/Item randomizer with progression safety.
+- **Cheats & Safe One-Shot Grants**: Infinite HP/MP/Hearts, Invincibility, One-Hit Kill, Freeze Enemies (Chronomage), Noclip, EXP Multiplier (1×–16×), Guaranteed Soul Drops, and timestamped-backup inventory/level/map grants.
+- **Online Soul Trade over TCP/LAN**: Cross-platform non-blocking TCP Host/Client bridge synchronizing native GBA Multi-SIO link state and direct overlay soul trades with `sKeySouls` enforcement.
+
+#### Modding, Audio, Polish & Platforms (P6, P8, P9, P10)
+- **P6 Modding Engine (`mods/`)**: `mod.json` manifests, SemVer dependency topological sort & cycle detection, priority VFS asset/audio overrides, safe `cvaos-decomp` function/frame hooks, declarative EWRAM patches, and CRC32-validated atomic mod state serialization.
+- **P8 Replacement Soundtrack & Mixer**: Stereo **FLAC** (`dr_flac`), **Ogg Vorbis** (`stb_vorbis`), and **WAV** (PCM/float) decoding across all 46 tracks with `LOOPSTART`/`LOOPLENGTH`/`LOOPEND` and RIFF `smpl` loop points, Catmull-Rom cubic resampling, and independent Master/BGM/SFX sliders preserving native GBA SFX.
+- **P9 Accessibility, Steam Deck, Achievements & Profiler**: Reduce Flashing, Reduce Screen Shake, High-Contrast Mode, Hold-to-Turbo Attack, live UI/Text Scaling (`0.75×–2.0×`), Steam Deck auto-detection & `.vdf` controller profile exporter, 19 decomp-backed Achievements (`aria_achievements.json`), `F11` live Performance Profiler HUD, and crash/diagnostic reports.
+- **P10 Android ARM64 Port**: Native `arm64-v8a` Gradle/NDK r26 build (`AriaActivity` + SDL2), virtual touch overlay, gamepad support, and multi-directory scoped storage ROM auto-discovery.
+- **Dual UI Control Surface**: Synchronized settings across both the `Esc` Settings Menu and the 12-tab `F10` Interactive Feature Overlay.
+- **CLI & Launcher Polish**: `--version`/`-v` and `--help`/`-h` flags, Linux `/proc/self/exe` directory anchoring, and native Linux/macOS ROM picker via `recomp-ui` (`zenity`/`kdialog`/`osascript`).
+
+### Engineering & CI
+- Formalized local submodule diffs into tracked LF unified patches under `patches/` with idempotent `scripts/apply_submodule_patches.py` (`--apply`, `--check`, `--require-applied`, `--revert`, `--status`) and `.gitattributes`.
+- Added `scripts/check_repo_hygiene.py` enforcing legal boundary checks (`git ls-files`), CMake unit test registration, patch manifest completeness, and `verify_decomp_symbols.py`.
+- Added cross-platform GitHub Actions CI (`.github/workflows/ci.yml`) building and running all 14 C++ unit test suites plus `gbarecomp_runtime` and `gba_recompile` on **Linux (GCC)**, **macOS (Apple Clang)**, and **Windows (MSYS2 MinGW-w64)**.
+
+### Fixed
+- Fixed a latent `ActionSystem::Update()` edge-detection bug (uncovered after enabling `#undef NDEBUG` across all C++ unit tests) where `SetActionState()` mutated `m_currentActionMask` directly before `Update()` copied it to `m_previousActionMask`, preventing `IsActionJustPressed()`, `IsActionJustReleased()`, and hotkey callbacks from firing.
+- Fixed cross-platform build issues for Linux/macOS/MSVC (`Threads::Threads`, Clang `-Wmaybe-uninitialized` pragma guard, `SIGPIPE` socket protection, `NOMINMAX`/`/utf-8`, and cross-platform system font test paths).
+- Audited and fixed EWRAM/IWRAM/ROM offset handling across Adaptive Widescreen, HD Backgrounds, Cheats, QoL, Loadouts, and Mini-Map against `LoadsOfBytes/cvaos-decomp`.
+
+---
+
+[Unreleased]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/releases/tag/v0.9.0
