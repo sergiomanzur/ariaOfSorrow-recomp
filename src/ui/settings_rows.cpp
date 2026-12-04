@@ -6,6 +6,7 @@
 
 #include "audio/audio_system.hpp"
 #include "config/config_system.hpp"
+#include "gameplay/achievement_system.hpp"
 #include "gameplay/cheat_system.hpp"
 #include "gameplay/grant_system.hpp"
 #include "gameplay/practice_randomizer.hpp"
@@ -13,6 +14,8 @@
 #include "graphics/frame_interpolation.hpp"
 #include "mods/mod_manager.hpp"
 #include "net/soul_trade_net.hpp"
+#include "platform/accessibility_deck.hpp"
+#include "platform/diagnostics.hpp"
 
 #include "recomp_runtime_ui.h"
 
@@ -35,6 +38,16 @@ void PushConfigToSystems() {
     aria::graphics::FrameInterpolation::Get().SetEnabled(
         cfg.display.frameInterpolation, cfg.display.targetRefreshRate);
     aria::net::SoulTradeNet::Get().SetConfig(cfg.network);
+    aria::platform::AccessibilityAndDeck::Get().SetConfig(cfg.accessibility);
+    aria::gameplay::AchievementSystem::Get().SetConfig(cfg.achievements);
+    const std::filesystem::path cfgDir = std::filesystem::path(ConfigSavePath()).parent_path();
+    const std::filesystem::path crashPath = cfgDir.empty() ? std::filesystem::path("aria_crash.log")
+                                                           : (cfgDir / "aria_crash.log");
+    if (cfg.developer.enableCrashDumps) {
+        aria::platform::Diagnostics::Get().InstallCrashHandlers(crashPath);
+    } else {
+        aria::platform::Diagnostics::Get().UninstallCrashHandlers();
+    }
 }
 
 void CopyStringToBuf(const std::string& s, char* buf, std::size_t bufLen) {
@@ -139,8 +152,27 @@ constexpr const char* kKeyNetHostAddress     = "network.host_address";
 constexpr const char* kKeyNetPort            = "network.port";
 constexpr const char* kKeyNetConnectToggle   = "network.connect_toggle";
 
-// Developer / Overlays
+// P9 Accessibility & Steam Deck
+constexpr const char* kKeyAccReduceFlashing  = "accessibility.reduce_flashing";
+constexpr const char* kKeyAccReduceShake     = "accessibility.reduce_screen_shake";
+constexpr const char* kKeyAccHighContrast    = "accessibility.high_contrast";
+constexpr const char* kKeyAccHoldToTurbo     = "accessibility.hold_to_turbo";
+constexpr const char* kKeyAccUiScale         = "accessibility.ui_scale";
+constexpr const char* kKeyAccTextScale       = "accessibility.text_scale";
+constexpr const char* kKeyAccDeckAuto        = "accessibility.steam_deck_auto";
+constexpr const char* kKeyAccApplyDeckPreset = "accessibility.apply_steam_deck_preset";
+constexpr const char* kKeyAccExportDeckVdf   = "accessibility.export_steam_input";
+
+// P9 Achievements
+constexpr const char* kKeyAchEnable          = "achievements.enable";
+constexpr const char* kKeyAchShowToasts      = "achievements.show_toasts";
+constexpr const char* kKeyAchReset           = "achievements.reset";
+
+// Developer / Overlays / P9 Profiler & Crash Diagnostics
 constexpr const char* kKeyDevQuickOverlay    = "developer.show_quick_overlay";
+constexpr const char* kKeyDevPerfProfiler    = "developer.show_perf_profiler";
+constexpr const char* kKeyDevCrashDumps      = "developer.enable_crash_dumps";
+constexpr const char* kKeyDevExportDiag      = "developer.export_diagnostics";
 constexpr const char* kKeyDevShowHitboxes    = "developer.show_hitboxes";
 
 const char* const kAudioModeChoices[] = {
@@ -519,11 +551,88 @@ const RecompRuntimeUiItem kItems[] = {
         "Starts listening (Host), connects (Client), or disconnects an active Soul Trade link.",
         RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
     },
-    // Developer & Interactive Overlay
+    // P9 Accessibility & Steam Deck
+    {
+        kKeyAccReduceFlashing, "Accessibility", "Reduce flashing (photosensitivity)",
+        "Damps rapid whiteout screen flashes and palette inversions while keeping normal dark room fades.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAccReduceShake, "Accessibility", "Reduce / disable screen shake",
+        "Suppresses camera screen shake impulses during boss slams, explosions, and heavy hits.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAccHighContrast, "Accessibility", "High-contrast mode",
+        "Boosts visual contrast on the game view and overlays so foreground sprites and HUD pop clearly.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAccHoldToTurbo, "Accessibility", "Hold-to-turbo attack",
+        "Holding the Attack button pulses strikes automatically to reduce repetitive button mashing.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAccUiScale, "Accessibility", "Overlay UI scale (%)",
+        "Scales overlay panels, HUD badges, and Steam Deck controls (75% - 200%).",
+        RECOMP_RUNTIME_UI_INT, 75, 200, 5, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAccTextScale, "Accessibility", "Overlay text scale (%)",
+        "Scales text inside the F10 overlay, achievements toasts, and profiler (75% - 200%).",
+        RECOMP_RUNTIME_UI_INT, 75, 200, 5, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAccDeckAuto, "Accessibility", "Auto-optimize for Steam Deck",
+        "Automatically detects Steam Deck / SteamOS Gaming Mode on launch and applies handheld scaling.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAccApplyDeckPreset, "Accessibility", "Apply Steam Deck 1280x800 preset",
+        "Applies 1280x800 borderless, 125% UI/text scale, Steam Deck glyphs, and Quick Loadouts.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAccExportDeckVdf, "Accessibility", "Export Steam Deck Steam Input VDF",
+        "Writes profiles/steam_deck_aria.vdf with back-grip bindings (L4 Rewind, R4 Loadout, L5 Map, R5 Overlay).",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    // P9 Achievements
+    {
+        kKeyAchEnable, "Achievements", "Enable in-game achievements",
+        "Tracks 19 story, boss, soul, map, and challenge milestones (read-only; paused when cheats are ON).",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAchShowToasts, "Achievements", "Show achievement unlock toasts",
+        "Displays a brief celebratory banner when a new achievement is unlocked.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAchReset, "Achievements", "Reset unlocked achievements",
+        "Clears all locally tracked achievement unlocks in aria_achievements.json.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    // Developer, Performance Profiler & Crash Diagnostics
     {
         kKeyDevQuickOverlay, "Developer", "Quick Feature Overlay Menu [F10]",
-        "Shows the interactive tabbed overlay with live toggles for Mods, Audio, Warper, Debug, Randomizer, Interpolation, and Soul Trade.",
+        "Shows the interactive tabbed overlay with live toggles for Mods, Audio, Warper, Debug, Randomizer, Interpolation, Soul Trade, Accessibility, and Achievements.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyDevPerfProfiler, "Developer", "Performance Profiler HUD [F11]",
+        "Displays live FPS, 1% low, frame-time sparkline graph, and guest room/audio telemetry.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyDevCrashDumps, "Developer", "Automatic crash dump logs",
+        "Installs fatal crash handlers to write aria_crash.log with guest state breadcrumbs on unexpected faults.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyDevExportDiag, "Developer", "Export diagnostic report now",
+        "Writes aria_diagnostics.log with live frame-time stats, platform info, and active subsystem states.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
     },
     {
         kKeyDevShowHitboxes, "Developer", "Show hitboxes & hurtboxes [H]",
@@ -610,7 +719,26 @@ int AriaUiGet(const char* key, int* valueOut) {
     if (std::strcmp(key, kKeyNetIsHost) == 0) { *valueOut = cfg.network.isHost ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyNetPort) == 0) { *valueOut = std::clamp(cfg.network.port, 1024, 65535); return 1; }
 
+    if (std::strcmp(key, kKeyAccReduceFlashing) == 0) { *valueOut = cfg.accessibility.reduceFlashing ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyAccReduceShake) == 0) { *valueOut = cfg.accessibility.reduceScreenShake ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyAccHighContrast) == 0) { *valueOut = cfg.accessibility.highContrastMode ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyAccHoldToTurbo) == 0) { *valueOut = cfg.accessibility.holdToTurbo ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyAccUiScale) == 0) {
+        *valueOut = static_cast<int>(std::lround(std::clamp(cfg.accessibility.uiScale, 0.75f, 2.0f) * 100.0f));
+        return 1;
+    }
+    if (std::strcmp(key, kKeyAccTextScale) == 0) {
+        *valueOut = static_cast<int>(std::lround(std::clamp(cfg.accessibility.textScale, 0.75f, 2.0f) * 100.0f));
+        return 1;
+    }
+    if (std::strcmp(key, kKeyAccDeckAuto) == 0) { *valueOut = cfg.accessibility.steamDeckAutoOptimize ? 1 : 0; return 1; }
+
+    if (std::strcmp(key, kKeyAchEnable) == 0) { *valueOut = cfg.achievements.enableAchievements ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyAchShowToasts) == 0) { *valueOut = cfg.achievements.showUnlockToasts ? 1 : 0; return 1; }
+
     if (std::strcmp(key, kKeyDevQuickOverlay) == 0) { *valueOut = cfg.developer.showQuickOverlay ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyDevPerfProfiler) == 0) { *valueOut = cfg.developer.showPerfProfiler ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyDevCrashDumps) == 0) { *valueOut = cfg.developer.enableCrashDumps ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyDevShowHitboxes) == 0) { *valueOut = cfg.developer.showHitboxes ? 1 : 0; return 1; }
     return 0;
 }
@@ -668,7 +796,20 @@ int AriaUiSet(const char* key, int value) {
     else if (std::strcmp(key, kKeyNetSoulTradeEnable) == 0) { cfg.network.enableSoulTradeNet = value != 0; }
     else if (std::strcmp(key, kKeyNetIsHost) == 0) { cfg.network.isHost = value != 0; }
     else if (std::strcmp(key, kKeyNetPort) == 0) { cfg.network.port = std::clamp(value, 1024, 65535); }
+    else if (std::strcmp(key, kKeyAccReduceFlashing) == 0) { cfg.accessibility.reduceFlashing = value != 0; }
+    else if (std::strcmp(key, kKeyAccReduceShake) == 0) { cfg.accessibility.reduceScreenShake = value != 0; }
+    else if (std::strcmp(key, kKeyAccHighContrast) == 0) { cfg.accessibility.highContrastMode = value != 0; }
+    else if (std::strcmp(key, kKeyAccHoldToTurbo) == 0) { cfg.accessibility.holdToTurbo = value != 0; }
+    else if (std::strcmp(key, kKeyAccUiScale) == 0) {
+        cfg.accessibility.uiScale = static_cast<float>(std::clamp(value, 75, 200)) / 100.0f;
+    } else if (std::strcmp(key, kKeyAccTextScale) == 0) {
+        cfg.accessibility.textScale = static_cast<float>(std::clamp(value, 75, 200)) / 100.0f;
+    } else if (std::strcmp(key, kKeyAccDeckAuto) == 0) { cfg.accessibility.steamDeckAutoOptimize = value != 0; }
+    else if (std::strcmp(key, kKeyAchEnable) == 0) { cfg.achievements.enableAchievements = value != 0; }
+    else if (std::strcmp(key, kKeyAchShowToasts) == 0) { cfg.achievements.showUnlockToasts = value != 0; }
     else if (std::strcmp(key, kKeyDevQuickOverlay) == 0) { cfg.developer.showQuickOverlay = value != 0; }
+    else if (std::strcmp(key, kKeyDevPerfProfiler) == 0) { cfg.developer.showPerfProfiler = value != 0; }
+    else if (std::strcmp(key, kKeyDevCrashDumps) == 0) { cfg.developer.enableCrashDumps = value != 0; }
     else if (std::strcmp(key, kKeyDevShowHitboxes) == 0) { cfg.developer.showHitboxes = value != 0; }
     else {
         return 0;
@@ -717,6 +858,30 @@ int AriaUiAction(const char* key) {
     if (std::strcmp(key, kKeyPracticeDebug4531) == 0) {
         return aria::gameplay::PracticeRandomizer::Get().RequestDebugMenu(
             aria::gameplay::DebugMenuKind::EventMenu4531) ? 1 : 0;
+    }
+    if (std::strcmp(key, kKeyAccApplyDeckPreset) == 0) {
+        auto& fullCfg = aria::config::ConfigSystem::Get().GetConfig();
+        aria::platform::AccessibilityAndDeck::ApplySteamDeckPreset(fullCfg);
+        SaveAndPushConfig();
+        return 1;
+    }
+    if (std::strcmp(key, kKeyAccExportDeckVdf) == 0) {
+        const std::filesystem::path dir = std::filesystem::path(ConfigSavePath()).parent_path();
+        const std::filesystem::path vdfPath = dir.empty()
+            ? std::filesystem::path("profiles/steam_deck_aria.vdf")
+            : (dir / "profiles" / "steam_deck_aria.vdf");
+        return aria::platform::AccessibilityAndDeck::ExportSteamInputProfile(vdfPath) ? 1 : 0;
+    }
+    if (std::strcmp(key, kKeyAchReset) == 0) {
+        aria::gameplay::AchievementSystem::Get().ResetProgress(false);
+        return 1;
+    }
+    if (std::strcmp(key, kKeyDevExportDiag) == 0) {
+        const std::filesystem::path dir = std::filesystem::path(ConfigSavePath()).parent_path();
+        const std::filesystem::path reportPath = dir.empty()
+            ? std::filesystem::path("aria_diagnostics.log")
+            : (dir / "aria_diagnostics.log");
+        return aria::platform::Diagnostics::Get().WriteDiagnosticReport(reportPath, "Settings Menu Export") ? 1 : 0;
     }
     if (std::strcmp(key, kKeyNetConnectToggle) == 0) {
         if (!cfg.network.enableSoulTradeNet) return 0;
@@ -797,6 +962,10 @@ int AriaUiEnabled(const char* key) {
     if (std::strncmp(key, "randomizer.", 11) == 0) {
         if (std::strcmp(key, kKeyRandoEnable) == 0) return 1;
         return cfg.randomizer.enableRandomizer ? 1 : 0;
+    }
+    if (std::strncmp(key, "achievements.", 13) == 0) {
+        if (std::strcmp(key, kKeyAchEnable) == 0 || std::strcmp(key, kKeyAchReset) == 0) return 1;
+        return cfg.achievements.enableAchievements ? 1 : 0;
     }
     if (std::strncmp(key, "network.", 8) == 0) {
         if (std::strcmp(key, kKeyNetSoulTradeEnable) == 0) return 1;

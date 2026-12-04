@@ -59,6 +59,7 @@ namespace cvaos_us {
         constexpr uint32_t CURRENT_ROOM        = 0x0009F; // u8  gameState.currentRoom
         constexpr uint32_t DIFFICULTY_BYTE     = 0x000A1; // low nibble gameCleared, high nibble difficultyMode
         constexpr uint32_t IN_GAME_TIMER       = 0x000AC; // u32 gameState.inGameTimer
+        constexpr uint32_t BEST_BOSS_RUSH_TIME = 0x000B0; // u32 gameState.bestBossRushTimeFrames
         constexpr uint32_t MAP_CELLS           = 0x000B4; // struct MapCellBits mapCells[2][40] (size 8 each)
         constexpr uint32_t GAME_FLAGS          = 0x0033C; // u32 gameFlags[8] (256 story/event flags)
         constexpr uint32_t ACTIVATED_WARP_FLAGS= 0x00378; // u32 activatedWarpFlags[1]
@@ -104,6 +105,18 @@ namespace cvaos_us {
         constexpr uint32_t SHARED_BG_TILE_CACHE= 0x0C0EC; // u16 sharedBgTileCache[]
         constexpr uint32_t SCREEN_SHAKE_OFS_X  = 0x0FEC0; // s8 screenShakeOffsetX
         constexpr uint32_t SCREEN_SHAKE_OFS_Y  = 0x0FEC1; // s8 screenShakeOffsetY
+
+        // Palette buffers & invert effect (ewram.h:1561-1586, 1714-1725)
+        constexpr uint32_t OBJ_PALETTE         = 0x11DDC; // struct PaletteBuffer objPalette (size 0x840)
+        constexpr uint32_t BG_PALETTE          = 0x1261C; // struct PaletteBuffer bgPalette  (size 0x840)
+        constexpr uint32_t PALETTE_FADE_OFF    = 0x00608; // offsetof(PaletteBuffer, fade)
+        constexpr uint32_t PAL_FADE_COLOR_R    = 0x00040; // u8 colorR (0..31) inside PaletteFade
+        constexpr uint32_t PAL_FADE_COLOR_G    = 0x00041; // u8 colorG (0..31)
+        constexpr uint32_t PAL_FADE_COLOR_B    = 0x00042; // u8 colorB (0..31)
+        constexpr uint32_t PAL_FADE_ACTIVE     = 0x00044; // u32 activeMask (bit 16 = solid color fade)
+        constexpr uint32_t PAL_FADE_WEIGHT_16  = 0x00050 + 16 * 4; // s32 weight[16] (16.16)
+        constexpr uint32_t PAL_FADE_TARGET_16  = 0x00094 + 16 * 4; // s32 targetWeight[16]
+        constexpr uint32_t PALETTE_INVERT      = 0x12FE4; // u32 paletteInvert (16.16; 1 = turn off)
 
         // struct PlayerState (ewram.h:1243-1314, base 0x13110)
         constexpr uint32_t PLAYER_STATE        = 0x13110;
@@ -351,10 +364,30 @@ namespace cvaos_us {
         constexpr uint32_t HUD_HIDDEN        = 0x00000020u;
         constexpr uint32_t WARP_ACTIVE       = 0x00000040u;
         constexpr uint32_t DOOR_ACTIVE       = 0x00000100u;
+        constexpr uint32_t BOSS_RUSH_CLEARED = 0x00000400u;
+        constexpr uint32_t ENDING_GRAHAM     = 0x00002000u;
+        constexpr uint32_t ENDING_CHAOS      = 0x00004000u;
+        constexpr uint32_t ENDING_JULIUS     = 0x00008000u;
         constexpr uint32_t ENDING_SEQUENCE   = 0x00010000u;
         constexpr uint32_t ROOM_TRANSITION   = 0x00100000u;
         constexpr uint32_t CHAOS_FIGHT       = 0x00200000u;
     } // namespace StateFlags
+
+    // Saved bossEventFlags bits (third_party/cvaos/include/constants/game_state_flags.h:39-50)
+    namespace BossDefeatedFlags {
+        constexpr uint16_t GRAHAM         = 0x0001u;
+        constexpr uint16_t DEATH          = 0x0002u;
+        constexpr uint16_t JULIUS         = 0x0004u;
+        constexpr uint16_t HEADHUNTER     = 0x0010u;
+        constexpr uint16_t LEGION         = 0x0020u;
+        constexpr uint16_t BALORE         = 0x0040u;
+        constexpr uint16_t CHAOS          = 0x0080u;
+        constexpr uint16_t MINOTAUR       = 0x0100u;
+        constexpr uint16_t MANTICORE      = 0x0400u;
+        constexpr uint16_t CREAKING_SKULL = 0x0800u;
+        constexpr uint16_t BIG_GOLEM      = 0x1000u;
+        constexpr uint16_t MAN_EATER      = 0x2000u;
+    } // namespace BossDefeatedFlags
 
     // Top-level gameMode values (third_party/cvaos/include/constants/main.h)
     enum class TopGameMode : uint8_t {

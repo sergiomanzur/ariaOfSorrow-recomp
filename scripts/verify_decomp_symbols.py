@@ -94,7 +94,7 @@ def parse_ewram_comments(path: pathlib.Path) -> dict[str, int]:
             r"/\*\s*0x([0-9A-Fa-f]+)\s*\*/\s*(?:const\s+)?(?:struct\s+\w+|union\s+\w+|\w+)\s+\**(\w+)",
             line,
         )
-        if m:
+        if m and len(m.group(1)) == 5:
             offsets[m.group(2)] = int(m.group(1), 16)
     return offsets
 
@@ -195,6 +195,7 @@ def main() -> int:
         "Ewram::CURRENT_SONG": "currentSong",
         "Ewram::CURRENT_AREA": "currentArea",
         "Ewram::CURRENT_ROOM": "currentRoom",
+        "Ewram::BEST_BOSS_RUSH_TIME": "bestBossRushTimeFrames",
         "Ewram::MAP_CELLS": "mapCells",
         "Ewram::ROOM_ENTITY_SPAWN": "roomEntitySpawn",
         "Ewram::ROOM_JUMP_DEST": "roomJumpDestination",
@@ -216,6 +217,9 @@ def main() -> int:
         "Ewram::BG_INFO_BASE": "bgInfo",
         "Ewram::BG1_TILE_CACHE": "bg1TileCache",
         "Ewram::SHARED_BG_TILE_CACHE": "sharedBgTileCache",
+        "Ewram::OBJ_PALETTE": "objPalette",
+        "Ewram::BG_PALETTE": "bgPalette",
+        "Ewram::PALETTE_INVERT": "paletteInvert",
         "Ewram::PLAYER_STATE": "playerState",
         "Ewram::ACTIVE_YELLOW_SOUL": "activeYellowSoulEntity",
         "Ewram::CURRENT_ATK": "currentATK",

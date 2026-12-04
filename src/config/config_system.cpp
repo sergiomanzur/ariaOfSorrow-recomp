@@ -123,10 +123,23 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
             } else if (currentSection == "Rewind") {
                 if (key == "enableRewind") m_config.rewind.enableRewind = (val == "true" || val == "1");
                 else if (key == "bufferDurationSeconds") m_config.rewind.bufferDurationSeconds = std::stoi(val);
+            } else if (currentSection == "Accessibility") {
+                if (key == "uiScale") m_config.accessibility.uiScale = std::clamp(std::stof(val), 0.75f, 2.0f);
+                else if (key == "textScale") m_config.accessibility.textScale = std::clamp(std::stof(val), 0.75f, 2.0f);
+                else if (key == "reduceFlashing") m_config.accessibility.reduceFlashing = (val == "true" || val == "1");
+                else if (key == "reduceScreenShake") m_config.accessibility.reduceScreenShake = (val == "true" || val == "1");
+                else if (key == "highContrastMode") m_config.accessibility.highContrastMode = (val == "true" || val == "1");
+                else if (key == "holdToTurbo") m_config.accessibility.holdToTurbo = (val == "true" || val == "1");
+                else if (key == "steamDeckAutoOptimize") m_config.accessibility.steamDeckAutoOptimize = (val == "true" || val == "1");
+            } else if (currentSection == "Achievements") {
+                if (key == "enableAchievements") m_config.achievements.enableAchievements = (val == "true" || val == "1");
+                else if (key == "showUnlockToasts") m_config.achievements.showUnlockToasts = (val == "true" || val == "1");
             } else if (currentSection == "Developer") {
                 if (key == "showFps") m_config.developer.showFps = (val == "true" || val == "1");
                 else if (key == "showHitboxes") m_config.developer.showHitboxes = (val == "true" || val == "1");
                 else if (key == "showQuickOverlay") m_config.developer.showQuickOverlay = (val == "true" || val == "1");
+                else if (key == "showPerfProfiler") m_config.developer.showPerfProfiler = (val == "true" || val == "1");
+                else if (key == "enableCrashDumps") m_config.developer.enableCrashDumps = (val == "true" || val == "1");
             } else if (currentSection == "Mods") {
                 if (key == "enableMods") m_config.mods.enableMods = (val == "true" || val == "1");
                 else if (key == "modsDirectory") m_config.mods.modsDirectory = val;
@@ -227,10 +240,25 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     file << "enableRewind = " << (m_config.rewind.enableRewind ? "true" : "false") << "\n";
     file << "bufferDurationSeconds = " << m_config.rewind.bufferDurationSeconds << "\n\n";
 
+    file << "[Accessibility]\n";
+    file << "uiScale = " << m_config.accessibility.uiScale << "\n";
+    file << "textScale = " << m_config.accessibility.textScale << "\n";
+    file << "reduceFlashing = " << (m_config.accessibility.reduceFlashing ? "true" : "false") << "\n";
+    file << "reduceScreenShake = " << (m_config.accessibility.reduceScreenShake ? "true" : "false") << "\n";
+    file << "highContrastMode = " << (m_config.accessibility.highContrastMode ? "true" : "false") << "\n";
+    file << "holdToTurbo = " << (m_config.accessibility.holdToTurbo ? "true" : "false") << "\n";
+    file << "steamDeckAutoOptimize = " << (m_config.accessibility.steamDeckAutoOptimize ? "true" : "false") << "\n\n";
+
+    file << "[Achievements]\n";
+    file << "enableAchievements = " << (m_config.achievements.enableAchievements ? "true" : "false") << "\n";
+    file << "showUnlockToasts = " << (m_config.achievements.showUnlockToasts ? "true" : "false") << "\n\n";
+
     file << "[Developer]\n";
     file << "showFps = " << (m_config.developer.showFps ? "true" : "false") << "\n";
     file << "showHitboxes = " << (m_config.developer.showHitboxes ? "true" : "false") << "\n";
-    file << "showQuickOverlay = " << (m_config.developer.showQuickOverlay ? "true" : "false") << "\n\n";
+    file << "showQuickOverlay = " << (m_config.developer.showQuickOverlay ? "true" : "false") << "\n";
+    file << "showPerfProfiler = " << (m_config.developer.showPerfProfiler ? "true" : "false") << "\n";
+    file << "enableCrashDumps = " << (m_config.developer.enableCrashDumps ? "true" : "false") << "\n\n";
 
     file << "[Mods]\n";
     file << "enableMods = " << (m_config.mods.enableMods ? "true" : "false") << "\n";

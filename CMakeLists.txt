@@ -50,6 +50,7 @@ add_library(aria_core STATIC
     src/audio/audio_system.cpp
     src/audio/audio_decoders.cpp
     src/mods/mod_manager.cpp
+    src/gameplay/achievement_system.cpp
     src/gameplay/cheat_system.cpp
     src/gameplay/grant_system.cpp
     src/gameplay/practice_randomizer.cpp
@@ -59,6 +60,8 @@ add_library(aria_core STATIC
     src/graphics/hd_dialogue_parser.cpp
     src/graphics/combat_overlay.cpp
     src/net/soul_trade_net.cpp
+    src/platform/accessibility_deck.cpp
+    src/platform/diagnostics.cpp
 )
 if(WIN32)
     target_link_libraries(aria_core PUBLIC ws2_32)
@@ -265,4 +268,8 @@ add_test(NAME PracticeRandomizerTest COMMAND test_practice_randomizer)
 add_executable(test_soul_trade_net tests/test_soul_trade_net.cpp)
 target_link_libraries(test_soul_trade_net PRIVATE aria_core)
 add_test(NAME SoulTradeNetTest COMMAND test_soul_trade_net)
+
+add_executable(test_p9_polish tests/test_p9_polish.cpp)
+target_link_libraries(test_p9_polish PRIVATE aria_core)
+add_test(NAME P9PolishTest COMMAND test_p9_polish)
 endif()

@@ -145,6 +145,15 @@ struct CheatsConfig {
     // and, defensively, wherever GrantSystem actually applies it -- a
     // hand-edited config value above 99 must clamp, not run away.
     int targetLevel = 99;
+
+    // True only when the master cheat gate is on AND at least one gameplay cheat is enabled.
+    bool AnyActiveCheat() const {
+        return enableCheats && (
+            infiniteHP || infiniteMP || infiniteHearts || invincibility ||
+            oneHitKill || guaranteedSouls || unlockAllSouls || unlockAllItems ||
+            unlockFullMap || unlockAllWarps || noclip || freezeEnemies ||
+            expMultiplier > 1.01f);
+    }
 };
 
 struct RewindConfig {
@@ -167,11 +176,19 @@ struct AccessibilityConfig {
     bool reduceScreenShake = false;
     bool highContrastMode = false;
     bool holdToTurbo = false;
+    bool steamDeckAutoOptimize = true;
+};
+
+struct AchievementsConfig {
+    bool enableAchievements = true; // Read-only progression tracker (locked when cheats enabled)
+    bool showUnlockToasts = true;
 };
 
 struct DeveloperConfig {
     bool enableDebugOverlay = false;
     bool showQuickOverlay = false; // Interactive In-Game Feature Overlay [F10]
+    bool showPerfProfiler = false; // Frame-time & FPS Performance Profiler HUD [F11]
+    bool enableCrashDumps = true;  // Write aria_crash.log diagnostic report on fatal crash
     bool showFps = false;
     bool showPlayerCoords = false;
     bool showRoomId = false;
@@ -226,6 +243,7 @@ struct AriaConfig {
     RewindConfig rewind;
     SaveStateConfig saveStates;
     AccessibilityConfig accessibility;
+    AchievementsConfig achievements;
     DeveloperConfig developer;
     ModsConfig mods;
     PracticeConfig practice;

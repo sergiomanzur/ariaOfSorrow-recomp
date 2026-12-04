@@ -17,7 +17,7 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 | **P6** | **Modding Engine & Mod Manifests** | 🟢 Complete |
 | **P7** | **Modular HD Graphics Replacement Pipeline** | ⚪ Pending |
 | **P8** | **Enhanced Audio & Replacement Soundtrack Packs** | 🟢 Complete |
-| **P9** | **Steam Deck Optimization, Achievements & Polish** | ⚪ Pending |
+| **P9** | **Steam Deck Optimization, Achievements & Polish** | 🟢 Complete |
 | **P10**| **Android ARM64 Architecture & Touch Overlay** | 🟢 Complete |
 
 ---
@@ -104,9 +104,10 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 - [x] Provide independent volume channels for Master, BGM, and SFX (per-player `gMPlayTrack_0..7` scaling, muting only native GBA BGM while preserving all GBA SFX during replacement playback).
 
 ### P9 — Polish, Accessibility & Steam Deck Optimization
-- [ ] Steam Deck controller profiles and UI font scaling.
-- [ ] Accessibility features: reduced flashing, screen shake toggle, high contrast modes.
-- [ ] Performance profiling and crash dump diagnostics.
+- [x] Steam Deck optimization & UI scaling (`src/platform/accessibility_deck.cpp`): automatic SteamOS / Steam Deck detection (`SteamDeck=1`, `SteamGamepadUI=1`, 1280×800), one-click 1280×800 60 Hz handheld preset, Steam Input `.vdf` controller profile exporter (`profiles/steam_deck_aria.vdf`), and live overlay UI/text scaling (`0.75×–2.0×`).
+- [x] Accessibility suite (`src/platform/accessibility_deck.cpp`): photosensitivity flash reduction (damps `paletteInvert`, bright solid-color `PaletteFade` slot 16, and hardware whiteout `bldCnt`/`bldY` while preserving dark room transitions), screen shake suppression (`screenShakePriority`/`Timer`/`X`/`Y`), high-contrast overlay & framebuffer LUT mode, and hold-to-turbo attack (`B`) — all opt-in and synced across Esc Settings and the `F10` Overlay.
+- [x] In-Game Achievements (`src/gameplay/achievement_system.cpp`): 19 decomp-backed read-only milestones (story, bosses, exact 114-soul / 848-cell 100% completion, Lv 50, 100kG, Boss Rush, Hard/Julius clear) with automatic lockout while gameplay cheats are active, JSON persistence (`aria_achievements.json`), and animated unlock toast notifications.
+- [x] Performance profiling and crash dump diagnostics (`src/platform/diagnostics.cpp`): 240-sample live frame-time profiler HUD (`F11` toggle: FPS, 1% low FPS, avg/min/max/p99 ms, jank counter, sparkline), lock-free guest breadcrumbs (`frame`, `gameMode`, `subMode`, `area`, `room`, `PC`), fatal signal/Windows SEH crash dump handler (`aria_crash.log`), and on-demand full diagnostic report exporter (`aria_diagnostics.log`).
 
 ### P10 — Android ARM64 Target
 - [x] Android NDK build configuration (Gradle, NDK r26, CMake `main` shared library, `arm64-v8a` target).

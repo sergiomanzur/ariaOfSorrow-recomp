@@ -11,12 +11,15 @@
 #include "config/config_system.hpp"
 #include "audio/audio_system.hpp"
 #include "audio/sdl_audio_output.hpp"
+#include "gameplay/achievement_system.hpp"
 #include "gameplay/cheat_system.hpp"
 #include "gameplay/grant_system.hpp"
 #include "gameplay/practice_randomizer.hpp"
 #include "gameplay/qol_system.hpp"
 #include "mods/mod_manager.hpp"
 #include "net/soul_trade_net.hpp"
+#include "platform/accessibility_deck.hpp"
+#include "platform/diagnostics.hpp"
 #include "symbols/cvaos_symbols.hpp"
 #include "ui/settings_rows.hpp"
 #include "runtime.h"
@@ -72,6 +75,7 @@ void AriaFramebufferPostProcess(std::uint8_t* rgb, int width, int height) {
         aria::graphics::HdBackgroundSystem::Get().CompositeToFramebuffer(
             rgb, width, height, g_activeEwram, g_activeEwramSize, g_currentFrameCount);
     }
+    aria::platform::AccessibilityAndDeck::Get().ApplyFramebufferHighContrast(rgb, width, height);
 }
 
 namespace {
@@ -303,11 +307,34 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
     }
 
     auto& qol = aria::gameplay::QolSystem::Get();
+    uint16_t bldCnt = bus_read_u16(aria::symbols::IWRAM_BASE + Iwram::DISPLAY_BLDCNT);
     uint16_t bldY = bus_read_u16(ADDR_DISPLAY_BLDY);
     const uint16_t origBldY = bldY;
     qol.Update(ewram, ewramSize, &bldY);
+
+    // P9 Accessibility (Reduce Screen Shake, Reduce Flashing, Hold-to-Turbo)
+    aria::platform::AccessibilityAndDeck::Get().ApplyFrameAccessibility(
+        ewram, ewramSize, &bldCnt, &bldY, g_currentFrameCount);
     if (bldY != origBldY) {
         bus_write_u16(ADDR_DISPLAY_BLDY, bldY);
+    }
+
+    // P9 Performance Profiler & Crash Diagnostics breadcrumbs + Achievements polling
+    {
+        aria::platform::GuestBreadcrumb crumb;
+        crumb.frameCount = g_currentFrameCount;
+        if (ewram && ewramSize >= Ewram::EWRAM_STRUCT_END) {
+            crumb.gameMode = ewram[Ewram::GAME_MODE];
+            crumb.subMode = ewram[Ewram::SUB_MODE];
+            crumb.areaId = ewram[Ewram::CURRENT_AREA];
+            crumb.roomId = ewram[Ewram::CURRENT_ROOM];
+        }
+        crumb.guestPc = g_cpu.R[15];
+        aria::platform::Diagnostics::Get().UpdateBreadcrumb(crumb);
+        aria::platform::Diagnostics::Get().RecordHostPresent();
+
+        const bool cheatsOn = aria::config::ConfigSystem::Get().GetConfig().cheats.AnyActiveCheat();
+        aria::gameplay::AchievementSystem::Get().UpdateFromGuest(ewram, ewramSize, cheatsOn);
     }
 
     // P8 Audio & Replacement Soundtrack sync (independent native BGM/SFX mixer
@@ -405,6 +432,15 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
             aria::ui::SaveAndPushConfig();
         }
         s_prevF10Key = f10Key;
+
+        static bool s_prevF11Key = false;
+        bool f11Key = (ks[SDL_SCANCODE_F11] != 0);
+        if (f11Key && !s_prevF11Key) {
+            auto& dcfg = aria::config::ConfigSystem::Get().GetConfig().developer;
+            dcfg.showPerfProfiler = !dcfg.showPerfProfiler;
+            aria::ui::SaveAndPushConfig();
+        }
+        s_prevF11Key = f11Key;
     }
 
     // Check Controller Triggers (L2 / LT)
@@ -607,7 +643,9 @@ void AriaImGuiOverlayRender() {
             cfg.graphics.hdFonts, cfg.graphics.hdDialogueBox);
     }
 
-    // 5. Interactive Quick Feature & Modernization Overlay Menu [F10]
+    // 5. Interactive Quick Feature Overlay [F10], Performance Profiler [F11], and Achievement Toasts
+    aria::ui::RenderPerfProfilerHud();
+    aria::ui::RenderAchievementToastHud();
     aria::ui::RenderFeatureOverlayMenu(g_activeEwram, g_activeEwramSize);
 }
 #endif
@@ -1097,6 +1135,34 @@ bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
         return true;
     }
 
+    if (contains("\"p9_status\"")) {
+        const auto perf = aria::platform::Diagnostics::Get().GetPerfSnapshot();
+        const auto ach = aria::gameplay::AchievementSystem::Get().GetSummary();
+        const auto acc = aria::platform::AccessibilityAndDeck::Get().GetTelemetry();
+        const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+        const auto deck = aria::platform::AccessibilityAndDeck::DetectSteamDeck(
+            cfg.display.windowWidth, cfg.display.windowHeight);
+        char buf[384];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"steam_deck\":%s,\"crash_handlers\":%s,\"perf_samples\":%zu,\"avg_fps\":%.1f,"
+            "\"ach_unlocked\":%zu,\"ach_total\":%zu,\"ach_points\":%d,\"shakes_suppressed\":%llu,\"flashes_damped\":%llu}",
+            deck.isSteamDeck ? "true" : "false",
+            aria::platform::Diagnostics::Get().AreCrashHandlersInstalled() ? "true" : "false",
+            perf.sampleCount, perf.avgFps,
+            ach.unlockedCount, ach.totalCount, ach.unlockedPoints,
+            static_cast<unsigned long long>(acc.shakesSuppressed),
+            static_cast<unsigned long long>(acc.flashesDamped));
+        out = buf;
+        return true;
+    }
+
+    if (contains("\"export_diagnostics\"")) {
+        const bool ok = aria::platform::Diagnostics::Get().WriteDiagnosticReport(
+            "aria_diagnostics.log", "TCP Command");
+        out = ok ? "{\"ok\":true,\"path\":\"aria_diagnostics.log\"}" : "{\"ok\":false}";
+        return true;
+    }
+
     return false;
 }
 } // namespace
@@ -1440,6 +1506,30 @@ int main(int argc, char* argv[]) {
         configSystem.GetConfig().display.targetRefreshRate);
     aria::net::SoulTradeNet::Get().SetConfig(configSystem.GetConfig().network);
 
+    // Initialize P9 Accessibility, Steam Deck auto-optimization, Achievements, and Crash Diagnostics
+    {
+        auto& fullCfg = configSystem.GetConfig();
+        const auto deckInfo = aria::platform::AccessibilityAndDeck::DetectSteamDeck(
+            fullCfg.display.windowWidth, fullCfg.display.windowHeight);
+        if (deckInfo.isSteamDeck && fullCfg.accessibility.steamDeckAutoOptimize) {
+            std::cout << "[INFO] Steam Deck detected (" << deckInfo.detectionReason
+                      << "); applying optimal handheld profile.\n";
+            aria::platform::AccessibilityAndDeck::ApplySteamDeckPreset(fullCfg);
+        }
+        aria::platform::AccessibilityAndDeck::Get().SetConfig(fullCfg.accessibility);
+
+        auto& achSys = aria::gameplay::AchievementSystem::Get();
+        achSys.SetConfig(fullCfg.achievements);
+        achSys.SetSavePath(exeDir / "aria_achievements.json");
+        achSys.LoadFromDisk();
+
+        auto& diag = aria::platform::Diagnostics::Get();
+        diag.SetBuildAndRomInfo(validation.sha1, exeDir.string());
+        if (fullCfg.developer.enableCrashDumps) {
+            diag.InstallCrashHandlers(exeDir / "aria_crash.log");
+        }
+    }
+
     g_ws_tilemap_provider = &AriaTilemapProviderCallback;
     g_runtime_fn_entry_hook = AriaFunctionEntryHook;
 
@@ -1503,6 +1593,7 @@ int main(int argc, char* argv[]) {
     }
 
     const int exitCode = gbarecomp::run_game(static_cast<int>(cArgs.size()), cArgs.data(), opts);
+    aria::platform::Diagnostics::Get().UninstallCrashHandlers();
     aria::net::SoulTradeNet::Get().Disconnect();
     aria::audio::SdlAudioOutput::Get().Shutdown();
     return exitCode;

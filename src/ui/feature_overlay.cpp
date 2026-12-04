@@ -9,10 +9,13 @@
 
 #include "audio/audio_system.hpp"
 #include "config/config_system.hpp"
+#include "gameplay/achievement_system.hpp"
 #include "gameplay/practice_randomizer.hpp"
 #include "graphics/frame_interpolation.hpp"
 #include "mods/mod_manager.hpp"
 #include "net/soul_trade_net.hpp"
+#include "platform/accessibility_deck.hpp"
+#include "platform/diagnostics.hpp"
 #include "ui/settings_rows.hpp"
 
 namespace aria::ui {
@@ -44,18 +47,28 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
     auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
     if (!cfg.developer.showQuickOverlay) return;
 
-    ImGui::SetNextWindowSize(ImVec2(540.0f, 420.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowBgAlpha(0.92f);
+    const float uiScale = aria::platform::AccessibilityAndDeck::Get().GetUiScale();
+    const float textScale = aria::platform::AccessibilityAndDeck::Get().GetTextScale();
+    const bool highContrast = cfg.accessibility.highContrastMode;
+
+    ImGui::SetNextWindowSize(ImVec2(580.0f * uiScale, 440.0f * uiScale), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(highContrast ? 0.98f : 0.92f);
+    if (highContrast) {
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.95f, 0.25f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.03f, 0.03f, 0.05f, 0.98f));
+    }
 
     bool open = cfg.developer.showQuickOverlay;
     if (!ImGui::Begin("AriaRecomp Feature Overlay [F10]", &open)) {
         ImGui::End();
+        if (highContrast) ImGui::PopStyleColor(2);
         if (!open) {
             cfg.developer.showQuickOverlay = false;
             SaveAndPushConfig();
         }
         return;
     }
+    ImGui::SetWindowFontScale(textScale);
 
     if (!open) {
         cfg.developer.showQuickOverlay = false;
@@ -418,6 +431,111 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
             ImGui::EndTabItem();
         }
 
+        // =====================================================================
+        // TAB 7: P9 ACCESSIBILITY, STEAM DECK & DIAGNOSTICS
+        // =====================================================================
+        if (ImGui::BeginTabItem("Accessibility & Deck")) {
+            if (ImGui::Checkbox("Reduce Flashing (Photosensitivity)", &cfg.accessibility.reduceFlashing)) { changed = true; }
+            if (ImGui::Checkbox("Reduce / Disable Screen Shake", &cfg.accessibility.reduceScreenShake)) { changed = true; }
+            if (ImGui::Checkbox("High-Contrast Mode", &cfg.accessibility.highContrastMode)) { changed = true; }
+            if (ImGui::Checkbox("Hold-to-Turbo Attack", &cfg.accessibility.holdToTurbo)) { changed = true; }
+            if (ImGui::SliderFloat("Overlay UI Scale", &cfg.accessibility.uiScale, 0.75f, 2.0f, "%.2fx")) { changed = true; }
+            if (ImGui::SliderFloat("Overlay Text Scale", &cfg.accessibility.textScale, 0.75f, 2.0f, "%.2fx")) { changed = true; }
+
+            const auto accTel = aria::platform::AccessibilityAndDeck::Get().GetTelemetry();
+            ImGui::TextDisabled("Session Mitigations: %llu flashes damped | %llu shakes suppressed | %llu turbo pulses",
+                                static_cast<unsigned long long>(accTel.flashesDamped),
+                                static_cast<unsigned long long>(accTel.shakesSuppressed),
+                                static_cast<unsigned long long>(accTel.turboPulsesInjected));
+
+            ImGui::Separator();
+            const auto deck = aria::platform::AccessibilityAndDeck::DetectSteamDeck(
+                cfg.display.windowWidth, cfg.display.windowHeight);
+            ImGui::Text("Platform: %s (%s)",
+                        deck.isSteamDeck ? "Valve Steam Deck" : "Desktop PC",
+                        deck.detectionReason.c_str());
+            if (ImGui::Checkbox("Auto-Optimize on Steam Deck Launch", &cfg.accessibility.steamDeckAutoOptimize)) {
+                changed = true;
+            }
+            static std::string s_deckNotice;
+            if (ImGui::Button("Apply Steam Deck 1280x800 Preset")) {
+                aria::platform::AccessibilityAndDeck::ApplySteamDeckPreset(cfg);
+                s_deckNotice = "Applied Steam Deck preset (1280x800, 1.25x UI/Text, Steam Deck glyphs)";
+                changed = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Export Steam Input VDF")) {
+                const bool ok = aria::platform::AccessibilityAndDeck::ExportSteamInputProfile(
+                    "profiles/steam_deck_aria.vdf");
+                s_deckNotice = ok ? "Exported profiles/steam_deck_aria.vdf" : "Failed to export VDF";
+            }
+
+            ImGui::Separator();
+            if (ImGui::Checkbox("Performance Profiler HUD [F11]", &cfg.developer.showPerfProfiler)) { changed = true; }
+            if (ImGui::Checkbox("Automatic Crash Dump Logs (aria_crash.log)", &cfg.developer.enableCrashDumps)) {
+                changed = true;
+            }
+            if (ImGui::Button("Export Diagnostic Report (aria_diagnostics.log)")) {
+                const bool ok = aria::platform::Diagnostics::Get().WriteDiagnosticReport(
+                    "aria_diagnostics.log", "F10 Overlay Export");
+                s_deckNotice = ok ? "Exported aria_diagnostics.log" : "Failed to write diagnostic report";
+            }
+            if (!s_deckNotice.empty()) {
+                ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f), "%s", s_deckNotice.c_str());
+            }
+            ImGui::EndTabItem();
+        }
+
+        // =====================================================================
+        // TAB 8: P9 IN-GAME ACHIEVEMENTS
+        // =====================================================================
+        if (ImGui::BeginTabItem("Achievements")) {
+            if (ImGui::Checkbox("Enable Achievements Tracker", &cfg.achievements.enableAchievements)) {
+                changed = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Checkbox("Show Unlock Toasts", &cfg.achievements.showUnlockToasts)) {
+                changed = true;
+            }
+
+            auto& achSys = aria::gameplay::AchievementSystem::Get();
+            const auto sum = achSys.GetSummary();
+            if (sum.blockedByCheats) {
+                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.35f, 1.0f),
+                                   "Achievements paused while Cheats are enabled.");
+            }
+            const float progress = (sum.totalCount > 0)
+                ? static_cast<float>(sum.unlockedCount) / static_cast<float>(sum.totalCount)
+                : 0.0f;
+            char progBuf[96];
+            std::snprintf(progBuf, sizeof(progBuf), "%zu / %zu Unlocked (%d / %d pts)",
+                          sum.unlockedCount, sum.totalCount, sum.unlockedPoints, sum.totalPoints);
+            ImGui::ProgressBar(progress, ImVec2(-1.0f, 0.0f), progBuf);
+            ImGui::Text("Live Run Completion: Souls %.1f%%  |  Castle Map %.1f%%",
+                        static_cast<float>(sum.lastSoulCompletionTenths) * 0.1f,
+                        static_cast<float>(sum.lastMapCompletionTenths) * 0.1f);
+
+            ImGui::Separator();
+            if (ImGui::BeginChild("##AchList", ImVec2(0.0f, -32.0f), true)) {
+                const auto list = achSys.GetAllAchievements();
+                for (const auto& entry : list) {
+                    if (entry.unlocked) {
+                        ImGui::TextColored(ImVec4(1.0f, 0.85f, 0.25f, 1.0f), "[UNLOCKED +%d] %s",
+                                           entry.def.points, entry.def.title);
+                    } else {
+                        ImGui::TextDisabled("[LOCKED +%d] %s", entry.def.points, entry.def.title);
+                    }
+                    ImGui::TextWrapped("    %s (%s)", entry.def.description, entry.def.category);
+                }
+            }
+            ImGui::EndChild();
+
+            if (ImGui::Button("Reset All Achievements")) {
+                achSys.ResetProgress(false);
+            }
+            ImGui::EndTabItem();
+        }
+
         ImGui::EndTabBar();
     }
 
@@ -425,6 +543,90 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
         SaveAndPushConfig();
     }
 
+    ImGui::End();
+    if (highContrast) ImGui::PopStyleColor(2);
+}
+
+void RenderAchievementToastHud() {
+    const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+    if (!cfg.achievements.enableAchievements || !cfg.achievements.showUnlockToasts) return;
+
+    aria::gameplay::ActiveToast toast;
+    if (!aria::gameplay::AchievementSystem::Get().GetActiveToast(toast)) return;
+
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f) return;
+
+    const float textScale = aria::platform::AccessibilityAndDeck::Get().GetTextScale();
+    const float elapsed = toast.totalSec - toast.remainingSec;
+    float alpha = 1.0f;
+    if (elapsed < 0.35f) alpha = std::clamp(elapsed / 0.35f, 0.0f, 1.0f);
+    else if (toast.remainingSec < 0.6f) alpha = std::clamp(toast.remainingSec / 0.6f, 0.0f, 1.0f);
+
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 18.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.92f * alpha);
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.82f, 0.22f, alpha));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.08f, 0.07f, 0.12f, 0.94f * alpha));
+    if (ImGui::Begin("##AchievementToast", nullptr, flags)) {
+        ImGui::SetWindowFontScale(textScale);
+        ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.28f, alpha), "ACHIEVEMENT UNLOCKED  (+%d pts)", toast.points);
+        ImGui::TextColored(ImVec4(0.98f, 0.98f, 1.0f, alpha), "%s", toast.title.c_str());
+        ImGui::TextColored(ImVec4(0.78f, 0.80f, 0.88f, alpha), "%s", toast.description.c_str());
+    }
+    ImGui::End();
+    ImGui::PopStyleColor(2);
+}
+
+void RenderPerfProfilerHud() {
+    const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+    if (!cfg.developer.showPerfProfiler) return;
+
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.DisplaySize.x <= 0.0f || io.DisplaySize.y <= 0.0f) return;
+
+    const auto perf = aria::platform::Diagnostics::Get().GetPerfSnapshot();
+    const auto crumb = aria::platform::Diagnostics::Get().GetBreadcrumb();
+    const auto aud = aria::audio::AudioSystem::Get().GetStatusSnapshot();
+    const auto interp = aria::graphics::FrameInterpolation::Get().GetStatus();
+    const float textScale = aria::platform::AccessibilityAndDeck::Get().GetTextScale();
+
+    ImGui::SetNextWindowPos(ImVec2(12.0f, 12.0f), ImGuiCond_Always, ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(cfg.accessibility.highContrastMode ? 0.95f : 0.80f);
+    const ImGuiWindowFlags flags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
+        ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
+
+    if (ImGui::Begin("##PerfProfilerHud", nullptr, flags)) {
+        ImGui::SetWindowFontScale(textScale * 0.92f);
+        ImGui::TextColored(ImVec4(0.45f, 0.95f, 0.65f, 1.0f),
+                           "PERF [F11]  %.1f FPS  (1%% low: %.1f)",
+                           perf.avgFps, perf.onePercentLowFps);
+        ImGui::Text("Frame: %.2f ms  |  Avg: %.2f ms  |  p99: %.2f ms  |  Jank: %llu",
+                    perf.lastFrameMs, perf.avgFrameMs, perf.p99FrameMs,
+                    static_cast<unsigned long long>(perf.jankFrames));
+        if (perf.sampleCount > 2) {
+            ImGui::PlotLines("##FrameTimes", perf.orderedHistoryMs.data(),
+                             static_cast<int>(perf.sampleCount), 0, nullptr,
+                             0.0f, 35.0f, ImVec2(260.0f, 42.0f));
+        }
+        ImGui::Text("Mode:%u Sub:%u  Area:%u Room:%u  PC:0x%08X",
+                    static_cast<unsigned>(crumb.gameMode),
+                    static_cast<unsigned>(crumb.subMode),
+                    static_cast<unsigned>(crumb.areaId),
+                    static_cast<unsigned>(crumb.roomId),
+                    crumb.guestPc);
+        ImGui::Text("Audio:%s (#%d)  |  Interp:%s (%dHz)",
+                    aud.activeTrackCodec.empty() ? "GBA" : aud.activeTrackCodec.c_str(),
+                    aud.currentSongId,
+                    interp.enabled ? "ON" : "OFF",
+                    interp.targetRefreshRate);
+    }
     ImGui::End();
 }
 

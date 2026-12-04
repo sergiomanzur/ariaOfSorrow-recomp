@@ -11,4 +11,10 @@ namespace aria::ui {
 // and the Esc Settings Menu.
 void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize);
 
+// Renders animated achievement unlock toast banners (when achievements & toasts are enabled).
+void RenderAchievementToastHud();
+
+// Renders the compact live Performance Profiler HUD [F11] (FPS, 1% low, frame-time graph).
+void RenderPerfProfilerHud();
+
 } // namespace aria::ui
