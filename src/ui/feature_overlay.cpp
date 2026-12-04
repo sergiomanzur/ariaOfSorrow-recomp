@@ -14,6 +14,7 @@
 #include "gameplay/qol_system.hpp"
 #include "graphics/frame_interpolation.hpp"
 #include "graphics/hd_asset_pack.hpp"
+#include "graphics/hd_font_renderer.hpp"
 #include "mods/mod_manager.hpp"
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
@@ -580,11 +581,54 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
 
             ImGui::BeginDisabled(!cfg.graphics.enableHdPack);
             if (ImGui::Checkbox("Replace Sprites (Atlas & Pivot Preservation)", &cfg.graphics.hdPackSprites)) { changed = true; }
+            if (ImGui::Checkbox("Mask Native GBA OAM Sprites Underneath HD Art", &cfg.graphics.hdPackMaskNativeOam)) { changed = true; }
             if (ImGui::Checkbox("Replace Backgrounds & Room Layers", &cfg.graphics.hdPackBackgrounds)) { changed = true; }
             if (ImGui::Checkbox("Replace UI & Character Portraits", &cfg.graphics.hdPackUi)) { changed = true; }
             if (ImGui::Checkbox("Use Custom Pack Fonts & Glyph Scaling", &cfg.graphics.hdPackFonts)) { changed = true; }
             if (ImGui::Checkbox("Smooth Linear Texture Filtering (OFF = Nearest)", &cfg.graphics.hdPackLinearFilter)) { changed = true; }
             ImGui::EndDisabled();
+
+            ImGui::Separator();
+            ImGui::TextUnformatted("Real TrueType (.ttf / .otf) Typography:");
+            auto& fontRend = aria::graphics::HdFontRenderer::Get();
+            if (ImGui::Checkbox("Enable Real TTF Custom Font Rasterization", &cfg.graphics.enableCustomTtfFont)) {
+                fontRend.ForceReload();
+                changed = true;
+            }
+            char fontPathBuf[260];
+            std::strncpy(fontPathBuf, cfg.graphics.customTtfFontPath.c_str(), sizeof(fontPathBuf) - 1);
+            fontPathBuf[sizeof(fontPathBuf) - 1] = '\0';
+            ImGui::SetNextItemWidth(260.0f);
+            if (ImGui::InputTextWithHint("TTF/OTF Path", "fonts/my_gothic.ttf (or full path)",
+                                         fontPathBuf, sizeof(fontPathBuf))) {
+                cfg.graphics.customTtfFontPath = fontPathBuf;
+                fontRend.ForceReload();
+                changed = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Cycle fonts/")) {
+                if (fontRend.CycleDiscoveredFont(cfg.graphics.customTtfFontPath, 1)) {
+                    changed = true;
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Reload Font")) {
+                fontRend.ForceReload();
+            }
+            if (ImGui::SliderFloat("TTF Base Size (px)", &cfg.graphics.customTtfSizePx, 12.0f, 64.0f, "%.0f px")) {
+                fontRend.ForceReload();
+                changed = true;
+            }
+            const auto fStat = fontRend.GetStatus();
+            if (fStat.loaded) {
+                ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.62f, 1.0f),
+                                   "Active Font: %s (%s, %dx%d atlas, %zu glyphs)",
+                                   fStat.familyName.c_str(),
+                                   fStat.isBitmap ? "Bitmap" : "TrueType",
+                                   fStat.atlasWidth, fStat.atlasHeight, fStat.glyphCount);
+            } else {
+                ImGui::TextDisabled("Active Font: ImGui Default Fallback (place .ttf/.otf in fonts/ or pack.json)");
+            }
 
             ImGui::Separator();
             if (ImGui::Checkbox("Dump Live OAM Assets to hd_dumps/ (Pack Authoring)", &cfg.graphics.hdPackDumpLiveAssets)) {
@@ -601,10 +645,12 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
             }
             ImGui::Text("Rules: %zu sprites | %zu backgrounds | %zu UI | Font: %s",
                         hdSum.spriteRuleCount, hdSum.backgroundRuleCount, hdSum.uiRuleCount,
-                        hdSum.hasCustomFont ? "Custom" : "Default");
-            ImGui::Text("Textures Cached: %zu  |  Active Quads: BG=%zu, Spr=%zu, UI=%zu  |  Dumped: %zu",
+                        hdSum.hasCustomFont ? "Custom TTF" : (hdSum.hasBitmapFont ? "Bitmap Atlas" : "Default"));
+            ImGui::Text("Textures: %zu  |  Quads: BG=%zu Spr=%zu UI=%zu  |  Masked OAM: %zu (total %llu)  |  Dumped: %zu",
                         hdSum.loadedTextureCount,
                         hdSum.lastFrameBgQuads, hdSum.lastFrameSpriteQuads, hdSum.lastFrameUiQuads,
+                        hdSum.lastFrameMaskedOam,
+                        static_cast<unsigned long long>(hdSum.totalOamMasked),
                         hdSum.dumpedAssetCount);
             ImGui::EndTabItem();
         }

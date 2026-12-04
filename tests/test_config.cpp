@@ -64,7 +64,11 @@ void TestConfigSaveLoadRoundtrip() {
     cfg.GetConfig().graphics.hdPackUi = false;
     cfg.GetConfig().graphics.hdPackFonts = false;
     cfg.GetConfig().graphics.hdPackLinearFilter = false;
+    cfg.GetConfig().graphics.hdPackMaskNativeOam = false;
     cfg.GetConfig().graphics.hdPackDumpLiveAssets = true;
+    cfg.GetConfig().graphics.enableCustomTtfFont = false;
+    cfg.GetConfig().graphics.customTtfFontPath = "fonts/castlevania.ttf";
+    cfg.GetConfig().graphics.customTtfSizePx = 32.0f;
     cfg.GetConfig().audio.mode = aria::config::AudioMode::Replacement;
     cfg.GetConfig().audio.musicVolume = 0.65f;
     cfg.GetConfig().audio.sfxVolume = 0.9f;
@@ -142,7 +146,11 @@ void TestConfigSaveLoadRoundtrip() {
     assert(cfg.GetConfig().graphics.hdPackUi == false);
     assert(cfg.GetConfig().graphics.hdPackFonts == false);
     assert(cfg.GetConfig().graphics.hdPackLinearFilter == false);
+    assert(cfg.GetConfig().graphics.hdPackMaskNativeOam == false);
     assert(cfg.GetConfig().graphics.hdPackDumpLiveAssets == true);
+    assert(cfg.GetConfig().graphics.enableCustomTtfFont == false);
+    assert(cfg.GetConfig().graphics.customTtfFontPath == "fonts/castlevania.ttf");
+    assert(std::fabs(cfg.GetConfig().graphics.customTtfSizePx - 32.0f) < 0.01f);
     assert(cfg.GetConfig().audio.mode == aria::config::AudioMode::Replacement);
     assert(std::fabs(cfg.GetConfig().audio.musicVolume - 0.65f) < 0.001f);
     assert(std::fabs(cfg.GetConfig().audio.sfxVolume - 0.9f) < 0.001f);

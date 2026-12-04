@@ -11,6 +11,7 @@
 
 #include "config/config_system.hpp"
 #include "graphics/hd_asset_pack.hpp"
+#include "graphics/hd_font_atlas.hpp"
 #include "mods/mod_manager.hpp"
 #include "symbols/cvaos_symbols.hpp"
 
@@ -396,6 +397,154 @@ int main() {
         assert(mgr.GetTextureData(quads[1].textureId, loadedTex));
         assert(loadedTex.rgba.size() == 64u * 64u * 4u);
         assert(loadedTex.rgba[0] == 10 && loadedTex.rgba[1] == 250 && loadedTex.rgba[2] == 40);
+
+        // =====================================================================
+        // 5. P7 Native OAM Sprite Masking (Hash, Semantic Entity Parts, Portrait)
+        // =====================================================================
+        {
+            // Give Entity 0 (Soma at (100,80)) a verified SpritePart list in ROM & ObjTileSlot 2!
+            // SpriteFrame @ 0x1100: partCount = 1, partsPtr = ROM + 0x1200
+            rom[0x1100 + 0x05] = 1; // partCount = 1
+            const uint32_t partsPtr = aria::symbols::ROM_BASE + 0x1200;
+            std::memcpy(rom.data() + 0x1100 + 0x0C, &partsPtr, 4);
+            // SpritePart[0] @ 0x1200: x=-8, y=-16, tileX=16 (col 2), tileY=8 (row 1 -> +32), shape=0, size=1 (16x16)
+            rom[0x1200 + 0x00] = static_cast<uint8_t>(static_cast<int8_t>(-8));
+            rom[0x1200 + 0x01] = static_cast<uint8_t>(static_cast<int8_t>(-16));
+            rom[0x1200 + 0x04] = 16; // tileX -> col 2
+            rom[0x1200 + 0x05] = 8;  // tileY -> row 1 (+32)
+            rom[0x1200 + 0x08] = 0x10; // shape 0, size 1
+            rom[0x1200 + 0x09] = 0;    // gfxFrame 0
+
+            // Wire spriteSlot 1 -> tileSlot = 2, objTileSlots[2].firstTile = 0x80
+            // Expected OAM tileNum = 0x80 + 2 + 32 = 0xA2 (162)!
+            const int32_t somaTileSlot = 2;
+            std::memcpy(ewram.data() + Ewram::SPRITE_SLOTS + 1 * Ewram::SPRITE_SLOT_SIZE + Ewram::SPRITE_SLOT_TILE,
+                        &somaTileSlot, 4);
+            const uint16_t firstTile = 0x0080u;
+            ewram[Ewram::OBJ_TILE_SLOTS + 2 * Ewram::OBJ_TILE_SLOT_SIZE + Ewram::OBJ_TILE_SLOT_SZ_OFF] = 1;
+            std::memcpy(ewram.data() + Ewram::OBJ_TILE_SLOTS + 2 * Ewram::OBJ_TILE_SLOT_SIZE + Ewram::OBJ_TILE_SLOT_FIRST,
+                        &firstTile, 2);
+
+            // Populate 4 active OAM entries:
+            //   OAM 0: Hash-matched sprite (already set above)
+            //   OAM 1: Semantic Soma sub-OAM at (92, 64), 16x16, tileNum = 0xA2, affineParam = 0x1234
+            //   OAM 2: Portrait OAM inside dialogue box at (12, 100), 32x32, tileNum = 0x140
+            //   OAM 3: Unrelated enemy OAM at (200, 120), 16x16, tileNum = 0x180 (MUST NOT be masked!)
+            auto setOam = [&](int slotIdx, int x, int y, uint16_t sizeBits, uint16_t tileNum, uint16_t affParam) {
+                uint16_t attr0 = static_cast<uint16_t>(y & 0xFF);
+                uint16_t attr1 = static_cast<uint16_t>(sizeBits | (x & 0x1FF));
+                uint16_t attr2 = static_cast<uint16_t>(tileNum & 0x3FF);
+                std::memcpy(oam.data() + slotIdx * 8 + 0, &attr0, 2);
+                std::memcpy(oam.data() + slotIdx * 8 + 2, &attr1, 2);
+                std::memcpy(oam.data() + slotIdx * 8 + 4, &attr2, 2);
+                std::memcpy(oam.data() + slotIdx * 8 + 6, &affParam, 2);
+            };
+            setOam(1, 92, 64, static_cast<uint16_t>(1u << 14), 0x00A2u, 0x1234u);
+            setOam(2, 12, 100, static_cast<uint16_t>(2u << 14), 0x0140u, 0x5678u);
+            setOam(3, 200, 120, static_cast<uint16_t>(1u << 14), 0x0180u, 0x9ABCu);
+
+            // Masking enabled -> OAM 0 (hash), OAM 1 (semantic Soma part), OAM 2 (portrait) masked; OAM 3 untouched!
+            gCfg.hdPackMaskNativeOam = true;
+            mgr.SetConfig(gCfg);
+            HdOamMask mask;
+            mgr.BuildFrameDrawCommands(in, quads, &mask);
+            assert(mask.Test(0) == true);
+            assert(mask.Test(1) == true);
+            assert(mask.Test(2) == true);
+            assert(mask.Test(3) == false);
+            assert(mask.Count() == 3);
+
+            // ApplyOamMaskToShadowBuffer sets affineMode = 2 (0x0200) while preserving affineParam (+0x06)!
+            std::vector<uint8_t> shadow = oam;
+            const size_t maskedNow = HdAssetPackManager::ApplyOamMaskToShadowBuffer(
+                shadow.data(), shadow.size(), mask);
+            assert(maskedNow == 3);
+            uint16_t a0_1 = 0, aff_1 = 0, a0_3 = 0;
+            std::memcpy(&a0_1, shadow.data() + 1 * 8 + 0, 2);
+            std::memcpy(&aff_1, shadow.data() + 1 * 8 + 6, 2);
+            std::memcpy(&a0_3, shadow.data() + 3 * 8 + 0, 2);
+            assert(((a0_1 >> 8) & 3u) == 2u); // Hidden in GBA hardware!
+            assert(aff_1 == 0x1234u);        // Affine matrix slot 100% preserved!
+            assert(((a0_3 >> 8) & 3u) == 0u);// Unrelated OAM 3 completely untouched!
+
+            // Masking disabled -> 0 masked slots, quads still emitted!
+            gCfg.hdPackMaskNativeOam = false;
+            mgr.SetConfig(gCfg);
+            mgr.BuildFrameDrawCommands(in, quads, &mask);
+            assert(!mask.Any());
+            assert(quads.size() == 4);
+        }
+
+        // =====================================================================
+        // 6. Real TrueType (.ttf) & Bitmap Font Atlas Rasterization
+        // =====================================================================
+        {
+            HdFontAtlas atlas;
+            std::string fontErr;
+            // Rejects invalid/corrupt memory safely
+            const uint8_t junk[128] = {0x12, 0x34, 0x56, 0x78};
+            assert(!atlas.LoadFromTtfMemory(junk, sizeof(junk), 24.0f, "junk.ttf", &fontErr));
+            assert(!atlas.IsLoaded());
+
+            // Bitmap font atlas loading, measurement, and quad emission
+            std::vector<uint8_t> bmpRgba(128u * 64u * 4u, 255u);
+            assert(atlas.LoadFromBitmapAtlas(bmpRgba.data(), 128, 64, 8, 8, 32, "test_bmp.png"));
+            assert(atlas.IsLoaded() && atlas.IsBitmap());
+            assert(atlas.GetGlyphCount() == 128);
+            float bw = 0.0f, bh = 0.0f;
+            atlas.MeasureTextUtf8("Aria", 16.0f, bw, bh);
+            assert(Near(bw, 64.0f, 0.5f)); // 4 chars * 8px * (16/8) = 64px
+            std::vector<HdTextGlyphQuad> bQuads;
+            atlas.EmitTextQuadsUtf8("Aria", 10.0f, 20.0f, 16.0f, bQuads);
+            assert(bQuads.size() == 4);
+
+            // Real TTF font loading & UTF-8 Latin-1 accent rasterization
+            fs::path realTtf;
+            for (const auto& cand : {
+                     fs::path("C:/Windows/Fonts/arial.ttf"),
+                     fs::path("C:/Windows/Fonts/georgia.ttf"),
+                     fs::path("C:/Windows/Fonts/segoeui.ttf"),
+                     fs::path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+                     fs::path("/System/Library/Fonts/Helvetica.ttc")}) {
+                if (fs::exists(cand, ec)) {
+                    realTtf = cand;
+                    break;
+                }
+            }
+            if (!realTtf.empty()) {
+                assert(atlas.LoadFromTtfFile(realTtf, 36.0f, &fontErr));
+                assert(atlas.IsLoaded() && !atlas.IsBitmap());
+                assert(atlas.GetGlyphCount() == 191); // 95 ASCII + 96 Latin-1 Extended
+                assert(atlas.GetAtlasWidth() >= 512 && atlas.GetAtlasHeight() >= 512);
+                assert(!atlas.GetFamilyName().empty());
+
+                // Verify real anti-aliased glyph coverage was rasterized into RGBA alpha channel
+                size_t nonZeroAlpha = 0;
+                const auto& rgba = atlas.GetAtlasRgba();
+                for (size_t i = 3; i < rgba.size(); i += 4) {
+                    if (rgba[i] > 0) ++nonZeroAlpha;
+                }
+                assert(nonZeroAlpha > 500);
+
+                // Measure & emit UTF-8 EN/FR/DE dialogue string with Latin-1 accents
+                const std::string utf8Sample = "Soma Cruz: Ch\xC3\xA2teau d'\xC3\x89""clipse \xC3\x9C""bergr\xC3\xB6\xC3\x9F!";
+                float tw = 0.0f, th = 0.0f;
+                atlas.MeasureTextUtf8(utf8Sample, 24.0f, tw, th);
+                assert(tw > 150.0f && th > 18.0f);
+                std::vector<HdTextGlyphQuad> tQuads;
+                atlas.EmitTextQuadsUtf8(utf8Sample, 12.0f, 30.0f, 24.0f, tQuads);
+                assert(tQuads.size() >= 25);
+
+                // Verify DiscoverFontFiles finds .ttf inside fonts/ and skips .txt
+                const fs::path fontsDir = workRoot / "fonts";
+                fs::create_directories(fontsDir);
+                fs::copy_file(realTtf, fontsDir / "sample_gothic.ttf", fs::copy_options::overwrite_existing, ec);
+                { std::ofstream txt(fontsDir / "readme.txt"); txt << "ignore me"; }
+                const auto discovered = HdFontAtlas::DiscoverFontFiles({workRoot});
+                assert(discovered.size() == 1);
+                assert(discovered[0].filename() == "sample_gothic.ttf");
+            }
+        }
 
         mgr.Reset();
         aria::mods::ModManager::Get().Reset();

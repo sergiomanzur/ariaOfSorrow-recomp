@@ -13,6 +13,7 @@
 #include "gameplay/qol_system.hpp"
 #include "graphics/frame_interpolation.hpp"
 #include "graphics/hd_asset_pack.hpp"
+#include "graphics/hd_font_renderer.hpp"
 #include "mods/mod_manager.hpp"
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
@@ -132,10 +133,16 @@ constexpr const char* kKeyGraphicsAdaptiveWidescreen = "graphics.adaptive_widesc
 constexpr const char* kKeyGraphicsHdBackground       = "graphics.hd_background";
 constexpr const char* kKeyGraphicsHdFonts            = "graphics.hd_fonts";
 constexpr const char* kKeyGraphicsHdDialogue         = "graphics.hd_dialogue";
+constexpr const char* kKeyGraphicsCustomTtfEnable    = "graphics.enable_custom_ttf";
+constexpr const char* kKeyGraphicsCustomTtfPath      = "graphics.custom_ttf_path";
+constexpr const char* kKeyGraphicsCustomTtfSize      = "graphics.custom_ttf_size";
+constexpr const char* kKeyGraphicsCustomTtfCycle     = "graphics.cycle_custom_ttf";
+constexpr const char* kKeyGraphicsCustomTtfReload    = "graphics.reload_custom_ttf";
 // P7 Modular HD Asset Replacement Pipeline
 constexpr const char* kKeyHdPackEnable               = "hd_pack.enable";
 constexpr const char* kKeyHdPackName                 = "hd_pack.pack_name";
 constexpr const char* kKeyHdPackSprites              = "hd_pack.sprites";
+constexpr const char* kKeyHdPackMaskOam              = "hd_pack.mask_native_oam";
 constexpr const char* kKeyHdPackBackgrounds          = "hd_pack.backgrounds";
 constexpr const char* kKeyHdPackUi                   = "hd_pack.ui";
 constexpr const char* kKeyHdPackFonts                = "hd_pack.fonts";
@@ -516,6 +523,31 @@ const RecompRuntimeUiItem kItems[] = {
         "Renders sleek high-resolution dialogue box frames and backdrop styling.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
     },
+    {
+        kKeyGraphicsCustomTtfEnable, "Graphics", "Real TTF custom font rasterization",
+        "Renders HD dialogue and UI text using a real TrueType (.ttf/.otf) font atlas with kerning.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyGraphicsCustomTtfPath, "Graphics", "Custom TTF/OTF font file",
+        "Path to a .ttf/.otf file (or filename inside fonts/) used when no active HD pack supplies a font.",
+        RECOMP_RUNTIME_UI_TEXT, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyGraphicsCustomTtfSize, "Graphics", "Custom TTF base size (px)",
+        "Base rasterization size for real TrueType typography (12-64 px).",
+        RECOMP_RUNTIME_UI_INT, 12, 64, 2, nullptr, 0, nullptr,
+    },
+    {
+        kKeyGraphicsCustomTtfCycle, "Graphics", "Cycle discovered fonts/ TTF",
+        "Switches custom TTF font to the next .ttf/.otf file found inside the fonts/ directory.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyGraphicsCustomTtfReload, "Graphics", "Reload custom TTF font",
+        "Re-rasterizes and uploads the active TrueType or P7 bitmap font atlas immediately.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
     // P7 Modular HD Asset Replacement Pipeline
     {
         kKeyHdPackEnable, "Graphics", "Enable Modular HD Asset Pack (P7)",
@@ -530,6 +562,11 @@ const RecompRuntimeUiItem kItems[] = {
     {
         kKeyHdPackSprites, "Graphics", "HD Pack: Replace sprites",
         "Replaces matched entity & OAM sprites using pack atlases with exact SpriteFrame pivot preservation.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyHdPackMaskOam, "Graphics", "HD Pack: Mask native OAM sprites",
+        "Suppresses native low-res GBA OAM sprites underneath P7 HD sprite/portrait replacements at VBlank transfer.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
     },
     {
@@ -878,8 +915,14 @@ int AriaUiGet(const char* key, int* valueOut) {
     if (std::strcmp(key, kKeyGraphicsHdBackground) == 0) { *valueOut = cfg.graphics.hdBackgrounds ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyGraphicsHdFonts) == 0) { *valueOut = cfg.graphics.hdFonts ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyGraphicsHdDialogue) == 0) { *valueOut = cfg.graphics.hdDialogueBox ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyGraphicsCustomTtfEnable) == 0) { *valueOut = cfg.graphics.enableCustomTtfFont ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyGraphicsCustomTtfSize) == 0) {
+        *valueOut = static_cast<int>(std::lround(std::clamp(cfg.graphics.customTtfSizePx, 12.0f, 64.0f)));
+        return 1;
+    }
     if (std::strcmp(key, kKeyHdPackEnable) == 0) { *valueOut = cfg.graphics.enableHdPack ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyHdPackSprites) == 0) { *valueOut = cfg.graphics.hdPackSprites ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyHdPackMaskOam) == 0) { *valueOut = cfg.graphics.hdPackMaskNativeOam ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyHdPackBackgrounds) == 0) { *valueOut = cfg.graphics.hdPackBackgrounds ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyHdPackUi) == 0) { *valueOut = cfg.graphics.hdPackUi ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyHdPackFonts) == 0) { *valueOut = cfg.graphics.hdPackFonts ? 1 : 0; return 1; }
@@ -992,8 +1035,17 @@ int AriaUiSet(const char* key, int value) {
     else if (std::strcmp(key, kKeyGraphicsHdBackground) == 0) { cfg.graphics.hdBackgrounds = value != 0; }
     else if (std::strcmp(key, kKeyGraphicsHdFonts) == 0) { cfg.graphics.hdFonts = value != 0; }
     else if (std::strcmp(key, kKeyGraphicsHdDialogue) == 0) { cfg.graphics.hdDialogueBox = value != 0; }
-    else if (std::strcmp(key, kKeyHdPackEnable) == 0) { cfg.graphics.enableHdPack = value != 0; }
-    else if (std::strcmp(key, kKeyHdPackSprites) == 0) { cfg.graphics.hdPackSprites = value != 0; }
+    else if (std::strcmp(key, kKeyGraphicsCustomTtfEnable) == 0) {
+        cfg.graphics.enableCustomTtfFont = value != 0;
+        aria::graphics::HdFontRenderer::Get().ForceReload();
+    } else if (std::strcmp(key, kKeyGraphicsCustomTtfSize) == 0) {
+        cfg.graphics.customTtfSizePx = static_cast<float>(std::clamp(value, 12, 64));
+        aria::graphics::HdFontRenderer::Get().ForceReload();
+    } else if (std::strcmp(key, kKeyHdPackEnable) == 0) {
+        cfg.graphics.enableHdPack = value != 0;
+        aria::graphics::HdFontRenderer::Get().ForceReload();
+    } else if (std::strcmp(key, kKeyHdPackSprites) == 0) { cfg.graphics.hdPackSprites = value != 0; }
+    else if (std::strcmp(key, kKeyHdPackMaskOam) == 0) { cfg.graphics.hdPackMaskNativeOam = value != 0; }
     else if (std::strcmp(key, kKeyHdPackBackgrounds) == 0) { cfg.graphics.hdPackBackgrounds = value != 0; }
     else if (std::strcmp(key, kKeyHdPackUi) == 0) { cfg.graphics.hdPackUi = value != 0; }
     else if (std::strcmp(key, kKeyHdPackFonts) == 0) { cfg.graphics.hdPackFonts = value != 0; }
@@ -1069,6 +1121,19 @@ int AriaUiAction(const char* key) {
     }
     if (std::strcmp(key, kKeyHdPackReload) == 0) {
         aria::graphics::HdAssetPackManager::Get().ScanAndLoad();
+        aria::graphics::HdFontRenderer::Get().ForceReload();
+        return 1;
+    }
+    if (std::strcmp(key, kKeyGraphicsCustomTtfCycle) == 0) {
+        auto& fullCfg = aria::config::ConfigSystem::Get().GetConfig();
+        if (aria::graphics::HdFontRenderer::Get().CycleDiscoveredFont(fullCfg.graphics.customTtfFontPath, 1)) {
+            SaveAndPushConfig();
+            return 1;
+        }
+        return 0;
+    }
+    if (std::strcmp(key, kKeyGraphicsCustomTtfReload) == 0) {
+        aria::graphics::HdFontRenderer::Get().ForceReload();
         return 1;
     }
     if (std::strcmp(key, kKeyQolRetryNow) == 0) {
@@ -1273,6 +1338,10 @@ int AriaUiGetText(const char* key, char* buf, std::size_t bufLen) {
         CopyStringToBuf(cfg.graphics.activeHdPackName, buf, bufLen);
         return 1;
     }
+    if (std::strcmp(key, kKeyGraphicsCustomTtfPath) == 0) {
+        CopyStringToBuf(cfg.graphics.customTtfFontPath, buf, bufLen);
+        return 1;
+    }
     return 0;
 }
 
@@ -1283,6 +1352,13 @@ int AriaUiSetText(const char* key, const char* value) {
         cfg.graphics.activeHdPackName = value;
         SaveAndPushConfig();
         aria::graphics::HdAssetPackManager::Get().ScanAndLoad();
+        aria::graphics::HdFontRenderer::Get().ForceReload();
+        return 1;
+    }
+    if (std::strcmp(key, kKeyGraphicsCustomTtfPath) == 0) {
+        cfg.graphics.customTtfFontPath = value;
+        SaveAndPushConfig();
+        aria::graphics::HdFontRenderer::Get().ForceReload();
         return 1;
     }
     if (std::strcmp(key, kKeyAudioMusicPack) == 0) {

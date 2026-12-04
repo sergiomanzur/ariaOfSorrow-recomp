@@ -143,6 +143,13 @@ namespace cvaos_us {
         constexpr uint32_t PAL_FADE_WEIGHT_16  = 0x00050 + 16 * 4; // s32 weight[16] (16.16)
         constexpr uint32_t PAL_FADE_TARGET_16  = 0x00094 + 16 * 4; // s32 targetWeight[16]
         constexpr uint32_t PALETTE_INVERT      = 0x12FE4; // u32 paletteInvert (16.16; 1 = turn off)
+        constexpr uint32_t OBJ_TILE_FLAGS      = 0x12FEC; // u16 objTileFlags (bit 0 grid, bit 1 color256, bit 2 bitmap)
+        constexpr uint32_t OBJ_TILE_SLOTS      = 0x12FF0; // struct ObjTileSlot objTileSlots[0x10] (8 bytes each)
+        constexpr size_t   OBJ_TILE_SLOT_COUNT = 0x10;
+        constexpr size_t   OBJ_TILE_SLOT_SIZE  = 0x08;
+        constexpr uint32_t OBJ_TILE_SLOT_SZ_OFF= 0x01;    // u8 size
+        constexpr uint32_t OBJ_TILE_SLOT_FIRST = 0x04;    // u16 firstTile
+        constexpr uint32_t OBJ_TILE_SLOT_CNT   = 0x13070; // s16 objTileSlotCount
 
         // struct PlayerState (ewram.h:1243-1314, base 0x13110)
         constexpr uint32_t PLAYER_STATE        = 0x13110;
@@ -377,6 +384,7 @@ namespace cvaos_us {
         static constexpr uint32_t RENDER_FLAGS_0 = 0x58; // 0x53C: bits 0..4 affineIdx, bit 5 hidden, bit 6 flipX, bit 7 flipY
         static constexpr uint32_t RENDER_FLAGS_1 = 0x59; // 0x53D: bit 3 deleteRequested, bit 4 affine, bit 5 doubleSize
         static constexpr uint32_t RENDER_FLAGS_2 = 0x5A; // 0x53E: bit 0 mosaic, bits 1..2 objMode, bits 3..6 palette
+        static constexpr uint32_t ANIM_MODE      = 0x5B; // 0x53F: u8 animMode (2 = double-frame paletteOffset)
         static constexpr uint32_t SPRITE_LAYER   = 0x5C; // 0x540: u8 spriteLayer (0..31)
         static constexpr uint32_t SPRITE_SLOT    = 0x64; // 0x548: u8 spriteSlot (0xFF = none)
         static constexpr uint32_t ANIM_FRAME     = 0x65; // 0x549: u8 animFrame
@@ -553,6 +561,7 @@ namespace cvaos_us {
         constexpr uint32_t GAME_MODE_DEBUG_ROOM           = 0x08036670u;
         constexpr uint32_t GAME_MODE_DEBUG_NESTED_MENU    = 0x0803681Cu;
         constexpr uint32_t GAME_MODE_DEBUG_EVENT_MENU     = 0x08038A38u;
+        constexpr uint32_t OBJ_TRANSFER_TO_OAM            = 0x0803E594u;
         constexpr uint32_t TEXT12_PRINT                   = 0x08041318u;
         constexpr uint32_t TEXT8_PRINT                    = 0x08041338u;
         constexpr uint32_t PICKUP_CREATE_ITEM             = 0x08044054u;

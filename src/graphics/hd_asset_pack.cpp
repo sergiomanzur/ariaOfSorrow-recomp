@@ -353,6 +353,77 @@ bool ReadSpriteFrameMetrics(const uint8_t* rom, size_t romSize,
     return true;
 }
 
+// Compute exact GBA OAM tile numbers emitted by Sprite_DrawParts (obj_gfx.c:280-322
+// & palette.c:1399-1411) for an entity's current SpriteFrame so native OAM sub-parts
+// can be masked cleanly without touching any unrelated sprite.
+void CollectEntityOamTileNumbers(const uint8_t* ewram, size_t ewramSize,
+                                 const uint8_t* rom, size_t romSize,
+                                 int32_t tileSlot, uint8_t animMode,
+                                 uint32_t sheetAddr, uint8_t animFrame,
+                                 std::vector<uint16_t>& outTiles,
+                                 uint16_t& outFallbackFirstTile,
+                                 uint16_t& outFallbackEndTile) {
+    outTiles.clear();
+    outFallbackFirstTile = 0xFFFFu;
+    outFallbackEndTile = 0u;
+
+    if (!ewram || tileSlot < 0 ||
+        static_cast<size_t>(tileSlot) >= Ewram::OBJ_TILE_SLOT_COUNT ||
+        Ewram::OBJ_TILE_SLOTS + Ewram::OBJ_TILE_SLOT_COUNT * Ewram::OBJ_TILE_SLOT_SIZE > ewramSize) {
+        return;
+    }
+
+    const uint16_t objTileFlags = ReadU16(ewram + Ewram::OBJ_TILE_FLAGS);
+    const uint32_t color256 = (objTileFlags >> 1) & 1u;
+
+    auto readSlotFirstTile = [&](int32_t s) -> int32_t {
+        if (s < 0 || static_cast<size_t>(s) >= Ewram::OBJ_TILE_SLOT_COUNT) return -1;
+        const size_t off = Ewram::OBJ_TILE_SLOTS + static_cast<size_t>(s) * Ewram::OBJ_TILE_SLOT_SIZE;
+        return static_cast<int32_t>(ReadU16(ewram + off + Ewram::OBJ_TILE_SLOT_FIRST));
+    };
+
+    const size_t slotOff = Ewram::OBJ_TILE_SLOTS + static_cast<size_t>(tileSlot) * Ewram::OBJ_TILE_SLOT_SIZE;
+    const uint8_t slotSize = ewram[slotOff + Ewram::OBJ_TILE_SLOT_SZ_OFF];
+    const int32_t baseFirstTile = readSlotFirstTile(tileSlot);
+    if (baseFirstTile < 0) return;
+
+    const int32_t paletteOffset = (animMode == 2u) ? static_cast<int32_t>(slotSize) : 0;
+    const int32_t altFirstTile = (paletteOffset > 0) ? readSlotFirstTile(tileSlot + paletteOffset) : baseFirstTile;
+
+    outFallbackFirstTile = static_cast<uint16_t>(baseFirstTile & 0x3FF);
+    const uint32_t spanSlots = std::max<uint32_t>(1u, static_cast<uint32_t>(slotSize) * (animMode == 2u ? 2u : 1u));
+    outFallbackEndTile = static_cast<uint16_t>(std::min<uint32_t>(1024u, static_cast<uint32_t>(baseFirstTile) + spanSlots * 0x40u));
+
+    if (!rom || sheetAddr < aria::symbols::ROM_BASE) return;
+    const uint32_t sheetOff = sheetAddr - aria::symbols::ROM_BASE;
+    if (sheetOff + 16u > romSize) return;
+    const uint16_t frameCount = ReadU16(rom + sheetOff + 0x00);
+    const uint32_t framesPtr = ReadU32(rom + sheetOff + 0x04);
+    if (frameCount == 0 || framesPtr < aria::symbols::ROM_BASE) return;
+    const uint32_t idx = (animFrame < frameCount) ? animFrame : 0u;
+    const uint32_t frameOff = (framesPtr - aria::symbols::ROM_BASE) + idx * 16u;
+    if (frameOff + 16u > romSize) return;
+
+    const uint8_t partCount = rom[frameOff + 0x05];
+    const uint32_t partsPtr = ReadU32(rom + frameOff + 0x0C);
+    if (partCount == 0 || partsPtr < aria::symbols::ROM_BASE) return;
+    const uint32_t partsOff = partsPtr - aria::symbols::ROM_BASE;
+    if (partsOff + static_cast<uint32_t>(partCount) * 12u > romSize) return;
+
+    outTiles.reserve(partCount);
+    for (uint8_t p = 0; p < partCount; ++p) {
+        const uint32_t po = partsOff + static_cast<uint32_t>(p) * 12u;
+        const uint8_t tileX = rom[po + 0x04];
+        const uint8_t tileY = rom[po + 0x05];
+        const uint8_t gfxFrame = rom[po + 0x09];
+        const int32_t firstTile = (gfxFrame != 0 && altFirstTile >= 0) ? altFirstTile : baseFirstTile;
+        const uint32_t col = (static_cast<uint32_t>(tileX) >> 3) << color256;
+        const uint32_t row = (static_cast<uint32_t>(tileY) >> 3) << 5;
+        const uint16_t tileNum = static_cast<uint16_t>((static_cast<uint32_t>(firstTile) + col + row) & 0x3FFu);
+        outTiles.push_back(tileNum);
+    }
+}
+
 } // namespace
 
 // =============================================================================
@@ -930,8 +1001,10 @@ bool HdAssetPackManager::CycleActivePack(int delta) {
 }
 
 void HdAssetPackManager::BuildFrameDrawCommands(const HdFrameInput& in,
-                                                std::vector<HdDrawQuad>& outQuads) {
+                                                std::vector<HdDrawQuad>& outQuads,
+                                                HdOamMask* outOamMask) {
     outQuads.clear();
+    if (outOamMask) outOamMask->Clear();
 
     bool wantDump = false;
     {
@@ -941,6 +1014,7 @@ void HdAssetPackManager::BuildFrameDrawCommands(const HdFrameInput& in,
             m_lastBgQuads = 0;
             m_lastSpriteQuads = 0;
             m_lastUiQuads = 0;
+            m_lastMaskedOam = 0;
             if (!wantDump) return;
         }
     }
@@ -1048,6 +1122,20 @@ void HdAssetPackManager::BuildFrameDrawCommands(const HdFrameInput& in,
     // 2. Decomp-Semantic Entity Sprites (SpriteSheet* + animFrame / enemyId)
     //    Preserves exact SpriteFrame::originX/originY pivot & gObjAffine transform!
     // -------------------------------------------------------------------------
+    struct MaskedEntityRegion {
+        float minX = 0.0f;
+        float minY = 0.0f;
+        float maxX = 0.0f;
+        float maxY = 0.0f;
+        std::vector<uint16_t> partTiles;
+        uint16_t fallbackFirstTile = 0xFFFFu;
+        uint16_t fallbackEndTile = 0u;
+    };
+    std::vector<MaskedEntityRegion> semanticMaskRegions;
+
+    const int shakeX = hasEwram ? static_cast<int>(static_cast<int8_t>(in.ewram[Ewram::SCREEN_SHAKE_OFS_X])) : 0;
+    const int shakeY = hasEwram ? static_cast<int>(static_cast<int8_t>(in.ewram[Ewram::SCREEN_SHAKE_OFS_Y])) : 0;
+
     if (m_config.hdPackSprites && hasEwram &&
         (!m_spriteBySheetFrame.empty() || !m_spriteByEnemyId.empty())) {
         for (size_t slot = 0; slot < EntitySlots::RESERVED_FIRST; ++slot) {
@@ -1066,12 +1154,15 @@ void HdAssetPackManager::BuildFrameDrawCommands(const HdFrameInput& in,
 
             const uint8_t spriteSlot = ent[EntityOffsets::SPRITE_SLOT];
             const uint8_t animFrame = ent[EntityOffsets::ANIM_FRAME];
+            const uint8_t animMode = ent[EntityOffsets::ANIM_MODE];
             const uint8_t enemyId = ent[EntityOffsets::ENEMY_ID];
             uint32_t sheetAddr = 0;
+            int32_t tileSlot = -1;
             if (spriteSlot < Ewram::SPRITE_SLOT_COUNT) {
                 const uint32_t ssOff = Ewram::SPRITE_SLOTS +
                     static_cast<uint32_t>(spriteSlot * Ewram::SPRITE_SLOT_SIZE);
                 if (ssOff + Ewram::SPRITE_SLOT_SIZE <= in.ewramSize) {
+                    tileSlot = ReadS32(in.ewram + ssOff + Ewram::SPRITE_SLOT_TILE);
                     sheetAddr = ReadU32(in.ewram + ssOff + Ewram::SPRITE_SLOT_SHEET);
                 }
             }
@@ -1099,8 +1190,10 @@ void HdAssetPackManager::BuildFrameDrawCommands(const HdFrameInput& in,
             auto texIt = m_textures.find(rule->textureId);
             if (texIt == m_textures.end()) continue;
 
-            float posX = static_cast<float>(ReadS32(ent + EntityOffsets::POS_X)) / 65536.0f;
-            float posY = static_cast<float>(ReadS32(ent + EntityOffsets::POS_Y)) / 65536.0f;
+            const float rawPosX = static_cast<float>(ReadS32(ent + EntityOffsets::POS_X)) / 65536.0f;
+            const float rawPosY = static_cast<float>(ReadS32(ent + EntityOffsets::POS_Y)) / 65536.0f;
+            float posX = rawPosX;
+            float posY = rawPosY;
             if (useInterp) {
                 Vec2f interpPos;
                 if (interp.GetInterpolatedEntityPos(slot, interpAlpha, interpPos)) {
@@ -1149,91 +1242,144 @@ void HdAssetPackManager::BuildFrameDrawCommands(const HdFrameInput& in,
                                flipX, flipY, rotRad, affScaleX, affScaleY, q);
             outQuads.push_back(q);
             ++spriteCount;
+
+            if (outOamMask && m_config.hdPackMaskNativeOam) {
+                MaskedEntityRegion reg;
+                const float screenX = rawPosX - static_cast<float>(ent[EntityOffsets::SPRITE_LAYER] > 0 ? shakeX : 0);
+                const float screenY = rawPosY - static_cast<float>(ent[EntityOffsets::SPRITE_LAYER] > 0 ? shakeY : 0);
+                // Expand bounds symmetrically for flips/affine rotation so every sub-OAM fits inside
+                const float radiusX = std::max(std::fabs(minX), std::fabs(maxX)) * std::max(1.0f, affScaleX) + 12.0f;
+                const float radiusY = std::max(std::fabs(minY), std::fabs(maxY)) * std::max(1.0f, affScaleY) + 12.0f;
+                reg.minX = screenX - radiusX;
+                reg.maxX = screenX + radiusX;
+                reg.minY = screenY - radiusY;
+                reg.maxY = screenY + radiusY;
+                CollectEntityOamTileNumbers(in.ewram, in.ewramSize, in.rom, in.romSize,
+                                            tileSlot, animMode, sheetAddr, animFrame,
+                                            reg.partTiles, reg.fallbackFirstTile, reg.fallbackEndTile);
+                semanticMaskRegions.push_back(std::move(reg));
+            }
         }
     }
 
     // -------------------------------------------------------------------------
-    // 3. Universal Hardware OAM Hash Matching (Sprites + UI OAM hashes)
+    // 3. Universal Hardware OAM Hash Matching + Semantic Entity OAM Masking
     // -------------------------------------------------------------------------
-    if ((m_config.hdPackSprites && !m_spriteByHash.empty()) ||
-        (m_config.hdPackUi && !m_uiByHash.empty())) {
-        if (in.oam && in.oamSize >= 1024 && in.vram && in.vramSize >= 0x18000) {
-            const bool oneDim = (in.dispCnt & 0x0040u) != 0;
-            for (int o = 0; o < 128; ++o) {
-                const uint8_t* entry = in.oam + o * 8;
-                const uint16_t attr0 = ReadU16(entry + 0);
-                const uint16_t attr1 = ReadU16(entry + 2);
-                const uint16_t attr2 = ReadU16(entry + 4);
-                const uint32_t objMode = (attr0 >> 8) & 3u;
-                if (objMode == 2u) continue; // Disabled OAM entry
+    const bool wantHashMatch =
+        (m_config.hdPackSprites && !m_spriteByHash.empty()) ||
+        (m_config.hdPackUi && !m_uiByHash.empty());
+    const bool wantSemanticMask = (outOamMask != nullptr && m_config.hdPackMaskNativeOam &&
+                                   !semanticMaskRegions.empty());
 
-                const uint64_t h = HashOamSprite(in.vram, in.vramSize, attr0, attr1, attr2, oneDim);
-                if (h == 0) continue;
+    if ((wantHashMatch || wantSemanticMask) && in.oam && in.oamSize >= 1024) {
+        const bool oneDim = (in.dispCnt & 0x0040u) != 0;
+        const bool hasVram = (in.vram != nullptr && in.vramSize >= 0x18000);
+        for (int o = 0; o < 128; ++o) {
+            const uint8_t* entry = in.oam + o * 8;
+            const uint16_t attr0 = ReadU16(entry + 0);
+            const uint16_t attr1 = ReadU16(entry + 2);
+            const uint16_t attr2 = ReadU16(entry + 4);
+            const uint32_t objMode = (attr0 >> 8) & 3u;
+            if (objMode == 2u) continue; // Disabled OAM entry
 
-                int objW = 8, objH = 8;
-                DecodeOamDimensions(attr0, attr1, objW, objH);
-                int ox = static_cast<int>(attr1 & 0x1FFu);
-                if (ox >= 256) ox -= 512;
-                int oy = static_cast<int>(attr0 & 0xFFu);
-                if (oy >= 160) oy -= 256;
+            int objW = 8, objH = 8;
+            DecodeOamDimensions(attr0, attr1, objW, objH);
+            int ox = static_cast<int>(attr1 & 0x1FFu);
+            if (ox >= 256) ox -= 512;
+            int oy = static_cast<int>(attr0 & 0xFFu);
+            if (oy >= 160) oy -= 256;
 
-                const bool isAffine = (objMode == 1u || objMode == 3u);
-                const bool flipX = !isAffine && ((attr1 >> 12) & 1u) != 0;
-                const bool flipY = !isAffine && ((attr1 >> 13) & 1u) != 0;
-                const int priority = static_cast<int>((attr2 >> 10) & 3u);
-
-                if (m_config.hdPackSprites) {
-                    auto itS = m_spriteByHash.find(h);
-                    if (itS != m_spriteByHash.end()) {
-                        const auto& rule = m_activePack.sprites[itS->second];
-                        auto texIt = m_textures.find(rule.textureId);
-                        if (texIt != m_textures.end()) {
-                            HdDrawQuad q;
-                            q.textureId = rule.textureId;
-                            q.category = HdAssetCategory::Sprite;
-                            q.sortOrder = 200 + (3 - priority) * 128 + (128 - o);
-                            const float cx = static_cast<float>(ox) + marginX + static_cast<float>(objW) * rule.pivotX;
-                            const float cy = static_cast<float>(oy) + static_cast<float>(objH) * rule.pivotY;
-                            ComputeAlignedQuad(rule, texIt->second.width, texIt->second.height,
-                                               cx, cy, 0.0f, 0.0f,
-                                               static_cast<float>(objW), static_cast<float>(objH),
-                                               flipX, flipY, 0.0f, 1.0f, 1.0f, q);
-                            outQuads.push_back(q);
-                            ++spriteCount;
-                            continue;
-                        }
+            // Check semantic entity OAM ownership first (masks all sub-OAM pieces of replaced entities)
+            if (wantSemanticMask) {
+                const uint16_t tileNum = static_cast<uint16_t>(attr2 & 0x3FFu);
+                const float ocx = static_cast<float>(ox) + static_cast<float>(objW) * 0.5f;
+                const float ocy = static_cast<float>(oy) + static_cast<float>(objH) * 0.5f;
+                for (const auto& reg : semanticMaskRegions) {
+                    if (ocx < reg.minX || ocx > reg.maxX || ocy < reg.minY || ocy > reg.maxY) {
+                        continue;
+                    }
+                    bool tileMatches = false;
+                    if (!reg.partTiles.empty()) {
+                        tileMatches = std::find(reg.partTiles.begin(), reg.partTiles.end(), tileNum) != reg.partTiles.end();
+                    } else if (reg.fallbackFirstTile != 0xFFFFu) {
+                        tileMatches = (tileNum >= reg.fallbackFirstTile && tileNum < reg.fallbackEndTile);
+                    } else {
+                        tileMatches = true;
+                    }
+                    if (tileMatches) {
+                        outOamMask->Set(o);
+                        break;
                     }
                 }
+            }
 
-                if (m_config.hdPackUi) {
-                    auto itU = m_uiByHash.find(h);
-                    if (itU != m_uiByHash.end()) {
-                        const auto& rule = m_activePack.ui[itU->second];
-                        auto texIt = m_textures.find(rule.textureId);
-                        if (texIt != m_textures.end()) {
-                            HdSpriteRule adapter;
-                            adapter.atlasX = rule.atlasX;
-                            adapter.atlasY = rule.atlasY;
-                            adapter.atlasW = rule.atlasW;
-                            adapter.atlasH = rule.atlasH;
-                            adapter.gbaW = rule.gbaW;
-                            adapter.gbaH = rule.gbaH;
-                            adapter.preserveGamePivot = false;
-                            adapter.pivotX = rule.pivotX;
-                            adapter.pivotY = rule.pivotY;
-                            adapter.opacity = rule.opacity;
+            if (!wantHashMatch || !hasVram) continue;
 
-                            HdDrawQuad q;
-                            q.textureId = rule.textureId;
-                            q.category = HdAssetCategory::Ui;
-                            q.sortOrder = 1000 + (128 - o);
-                            ComputeAlignedQuad(adapter, texIt->second.width, texIt->second.height,
-                                               static_cast<float>(ox) + marginX, static_cast<float>(oy),
-                                               0.0f, 0.0f,
-                                               static_cast<float>(objW), static_cast<float>(objH),
-                                               flipX, flipY, 0.0f, 1.0f, 1.0f, q);
-                            outQuads.push_back(q);
-                            ++uiCount;
+            const uint64_t h = HashOamSprite(in.vram, in.vramSize, attr0, attr1, attr2, oneDim);
+            if (h == 0) continue;
+
+            const bool isAffine = (objMode == 1u || objMode == 3u);
+            const bool flipX = !isAffine && ((attr1 >> 12) & 1u) != 0;
+            const bool flipY = !isAffine && ((attr1 >> 13) & 1u) != 0;
+            const int priority = static_cast<int>((attr2 >> 10) & 3u);
+
+            if (m_config.hdPackSprites) {
+                auto itS = m_spriteByHash.find(h);
+                if (itS != m_spriteByHash.end()) {
+                    const auto& rule = m_activePack.sprites[itS->second];
+                    auto texIt = m_textures.find(rule.textureId);
+                    if (texIt != m_textures.end()) {
+                        HdDrawQuad q;
+                        q.textureId = rule.textureId;
+                        q.category = HdAssetCategory::Sprite;
+                        q.sortOrder = 200 + (3 - priority) * 128 + (128 - o);
+                        const float cx = static_cast<float>(ox) + marginX + static_cast<float>(objW) * rule.pivotX;
+                        const float cy = static_cast<float>(oy) + static_cast<float>(objH) * rule.pivotY;
+                        ComputeAlignedQuad(rule, texIt->second.width, texIt->second.height,
+                                           cx, cy, 0.0f, 0.0f,
+                                           static_cast<float>(objW), static_cast<float>(objH),
+                                           flipX, flipY, 0.0f, 1.0f, 1.0f, q);
+                        outQuads.push_back(q);
+                        ++spriteCount;
+                        if (outOamMask && m_config.hdPackMaskNativeOam) {
+                            outOamMask->Set(o);
+                        }
+                        continue;
+                    }
+                }
+            }
+
+            if (m_config.hdPackUi) {
+                auto itU = m_uiByHash.find(h);
+                if (itU != m_uiByHash.end()) {
+                    const auto& rule = m_activePack.ui[itU->second];
+                    auto texIt = m_textures.find(rule.textureId);
+                    if (texIt != m_textures.end()) {
+                        HdSpriteRule adapter;
+                        adapter.atlasX = rule.atlasX;
+                        adapter.atlasY = rule.atlasY;
+                        adapter.atlasW = rule.atlasW;
+                        adapter.atlasH = rule.atlasH;
+                        adapter.gbaW = rule.gbaW;
+                        adapter.gbaH = rule.gbaH;
+                        adapter.preserveGamePivot = false;
+                        adapter.pivotX = rule.pivotX;
+                        adapter.pivotY = rule.pivotY;
+                        adapter.opacity = rule.opacity;
+
+                        HdDrawQuad q;
+                        q.textureId = rule.textureId;
+                        q.category = HdAssetCategory::Ui;
+                        q.sortOrder = 1000 + (128 - o);
+                        ComputeAlignedQuad(adapter, texIt->second.width, texIt->second.height,
+                                           static_cast<float>(ox) + marginX, static_cast<float>(oy),
+                                           0.0f, 0.0f,
+                                           static_cast<float>(objW), static_cast<float>(objH),
+                                           flipX, flipY, 0.0f, 1.0f, 1.0f, q);
+                        outQuads.push_back(q);
+                        ++uiCount;
+                        if (outOamMask && m_config.hdPackMaskNativeOam) {
+                            outOamMask->Set(o);
                         }
                     }
                 }
@@ -1244,13 +1390,14 @@ void HdAssetPackManager::BuildFrameDrawCommands(const HdFrameInput& in,
     // -------------------------------------------------------------------------
     // 4. Semantic UI & Portrait Replacements (portrait_<id>, hud_bar, title_logo)
     // -------------------------------------------------------------------------
+    bool portraitReplaced = false;
     if (m_config.hdPackUi && !m_uiByKey.empty() && hasEwram) {
-        auto emitSemanticUi = [&](const std::string& key, int sortOrder) {
+        auto emitSemanticUi = [&](const std::string& key, int sortOrder) -> bool {
             auto it = m_uiByKey.find(key);
-            if (it == m_uiByKey.end()) return;
+            if (it == m_uiByKey.end()) return false;
             const auto& rule = m_activePack.ui[it->second];
             auto texIt = m_textures.find(rule.textureId);
-            if (texIt == m_textures.end()) return;
+            if (texIt == m_textures.end()) return false;
 
             HdSpriteRule adapter;
             adapter.atlasX = rule.atlasX;
@@ -1273,6 +1420,7 @@ void HdAssetPackManager::BuildFrameDrawCommands(const HdFrameInput& in,
                                adapter.gbaW, adapter.gbaH, false, false, 0.0f, 1.0f, 1.0f, q);
             outQuads.push_back(q);
             ++uiCount;
+            return true;
         };
 
         if (gameMode == static_cast<uint8_t>(TopGameMode::TitleScreen)) {
@@ -1288,7 +1436,29 @@ void HdAssetPackManager::BuildFrameDrawCommands(const HdFrameInput& in,
             if (textPause != 255u && textOpen > 0u) {
                 emitSemanticUi("dialogue_frame", 1120);
                 const uint8_t portraitId = in.ewram[Ewram::TEXT_WINDOW_PORTRAIT];
-                emitSemanticUi("portrait_" + std::to_string(static_cast<int>(portraitId)), 1130);
+                portraitReplaced = emitSemanticUi("portrait_" + std::to_string(static_cast<int>(portraitId)), 1130);
+            }
+        }
+    }
+
+    // If a semantic dialogue portrait was replaced, suppress native portrait OAM sprites
+    // inside the verified GBA portrait box (x = 4..48, y = 88..160).
+    if (portraitReplaced && outOamMask && m_config.hdPackMaskNativeOam && in.oam && in.oamSize >= 1024) {
+        for (int o = 0; o < 128; ++o) {
+            const uint8_t* entry = in.oam + o * 8;
+            const uint16_t attr0 = ReadU16(entry + 0);
+            const uint16_t attr1 = ReadU16(entry + 2);
+            if (((attr0 >> 8) & 3u) == 2u) continue;
+            int objW = 8, objH = 8;
+            DecodeOamDimensions(attr0, attr1, objW, objH);
+            int ox = static_cast<int>(attr1 & 0x1FFu);
+            if (ox >= 256) ox -= 512;
+            int oy = static_cast<int>(attr0 & 0xFFu);
+            if (oy >= 160) oy -= 256;
+            const int cx = ox + objW / 2;
+            const int cy = oy + objH / 2;
+            if (cx >= 4 && cx <= 48 && cy >= 88 && cy <= 160) {
+                outOamMask->Set(o);
             }
         }
     }
@@ -1301,7 +1471,28 @@ void HdAssetPackManager::BuildFrameDrawCommands(const HdFrameInput& in,
     m_lastBgQuads = bgCount;
     m_lastSpriteQuads = spriteCount;
     m_lastUiQuads = uiCount;
+    m_lastMaskedOam = outOamMask ? outOamMask->Count() : 0;
     m_totalQuadsRendered += outQuads.size();
+    m_totalOamMasked += m_lastMaskedOam;
+}
+
+size_t HdAssetPackManager::ApplyOamMaskToShadowBuffer(uint8_t* oam1024, size_t oamSize,
+                                                      const HdOamMask& mask) {
+    if (!oam1024 || oamSize < 1024 || !mask.Any()) return 0;
+    size_t masked = 0;
+    for (int o = 0; o < 128; ++o) {
+        if (!mask.Test(o)) continue;
+        uint8_t* entry = oam1024 + static_cast<size_t>(o) * 8u;
+        uint16_t attr0 = ReadU16(entry + 0);
+        // Set GBA hardware affineMode = 2 (bits 8..9 = 0b10 -> OBJ hidden/disabled).
+        // Leaves attr3 (+0x06, affineParam PA/PB/PC/PD) completely intact!
+        if (((attr0 >> 8) & 3u) != 2u) {
+            attr0 = static_cast<uint16_t>((attr0 & ~0x0300u) | 0x0200u);
+            std::memcpy(entry + 0, &attr0, sizeof(attr0));
+            ++masked;
+        }
+    }
+    return masked;
 }
 
 size_t HdAssetPackManager::DumpLiveAssets(const HdFrameInput& in) {
@@ -1429,10 +1620,26 @@ bool HdAssetPackManager::GetActiveCustomFont(std::filesystem::path& outTtfPath,
     return true;
 }
 
+bool HdAssetPackManager::GetActiveBitmapFont(uint32_t& outTextureId, int& outGlyphW, int& outGlyphH,
+                                             int& outFirstChar, float& outGlyphScale) const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (!m_config.enableHdPack || !m_config.hdPackFonts || !m_hasActivePack) return false;
+    if (m_activePack.font.textureId == 0 || m_activePack.font.glyphW <= 0 || m_activePack.font.glyphH <= 0) {
+        return false;
+    }
+    outTextureId = m_activePack.font.textureId;
+    outGlyphW = m_activePack.font.glyphW;
+    outGlyphH = m_activePack.font.glyphH;
+    outFirstChar = m_activePack.font.firstChar;
+    outGlyphScale = m_activePack.font.glyphScale;
+    return true;
+}
+
 HdPackSummary HdAssetPackManager::GetSummary() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     HdPackSummary s;
     s.enabled = m_config.enableHdPack;
+    s.maskNativeOam = m_config.hdPackMaskNativeOam;
     s.availablePacks = m_discoveredPackIds;
     if (m_hasActivePack) {
         s.activePackId = m_activePack.id;
@@ -1443,6 +1650,9 @@ HdPackSummary HdAssetPackManager::GetSummary() const {
         s.backgroundRuleCount = m_activePack.backgrounds.size();
         s.uiRuleCount = m_activePack.ui.size();
         s.hasCustomFont = !m_activePack.font.resolvedTtfPath.empty();
+        s.hasBitmapFont = (m_activePack.font.textureId != 0 &&
+                           m_activePack.font.glyphW > 0 &&
+                           m_activePack.font.glyphH > 0);
         s.resolvedFontPath = m_activePack.font.resolvedTtfPath.string();
     }
     s.loadedTextureCount = m_textures.size();
@@ -1450,7 +1660,9 @@ HdPackSummary HdAssetPackManager::GetSummary() const {
     s.lastFrameBgQuads = m_lastBgQuads;
     s.lastFrameSpriteQuads = m_lastSpriteQuads;
     s.lastFrameUiQuads = m_lastUiQuads;
+    s.lastFrameMaskedOam = m_lastMaskedOam;
     s.totalQuadsRendered = m_totalQuadsRendered;
+    s.totalOamMasked = m_totalOamMasked;
     s.dumpedAssetCount = m_dumpedHashes.size();
     s.dumpLiveAssets = m_config.hdPackDumpLiveAssets;
     return s;
@@ -1481,7 +1693,9 @@ void HdAssetPackManager::Reset() {
     m_lastBgQuads = 0;
     m_lastSpriteQuads = 0;
     m_lastUiQuads = 0;
+    m_lastMaskedOam = 0;
     m_totalQuadsRendered = 0;
+    m_totalOamMasked = 0;
 }
 
 } // namespace aria::graphics

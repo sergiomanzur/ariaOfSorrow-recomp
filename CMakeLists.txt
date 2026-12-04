@@ -60,6 +60,7 @@ add_library(aria_core STATIC
     src/graphics/frame_interpolation.cpp
     src/graphics/hd_asset_pack.cpp
     src/graphics/hd_dialogue_parser.cpp
+    src/graphics/hd_font_atlas.cpp
     src/graphics/combat_overlay.cpp
     src/net/soul_trade_net.cpp
     src/platform/accessibility_deck.cpp
@@ -148,6 +149,7 @@ if(GBARECOMP_RUNTIME_UI_ROOT AND
         src/graphics/hd_ui_system.cpp
         src/graphics/hd_background_system.cpp
         src/graphics/hd_asset_renderer.cpp
+        src/graphics/hd_font_renderer.cpp
         src/graphics/combat_overlay_imgui.cpp
     )
     # recomp_target_launcher_ui pins the target to C++17; main.cpp uses C++20

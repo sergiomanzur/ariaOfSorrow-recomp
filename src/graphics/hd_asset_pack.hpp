@@ -152,8 +152,36 @@ struct HdFrameInput {
     uint64_t frameCount = 0;
 };
 
+// 128-bit mask identifying hardware OAM slots [0..127] replaced by P7 HD quads.
+struct HdOamMask {
+    uint64_t lo = 0; // OAM slots 0..63
+    uint64_t hi = 0; // OAM slots 64..127
+
+    void Clear() { lo = 0; hi = 0; }
+    void Set(int index) {
+        if (index < 0 || index >= 128) return;
+        if (index < 64) lo |= (1ull << index);
+        else hi |= (1ull << (index - 64));
+    }
+    bool Test(int index) const {
+        if (index < 0 || index >= 128) return false;
+        return (index < 64) ? ((lo & (1ull << index)) != 0)
+                            : ((hi & (1ull << (index - 64))) != 0);
+    }
+    bool Any() const { return (lo | hi) != 0; }
+    size_t Count() const {
+        auto pop64 = [](uint64_t v) {
+            size_t c = 0;
+            while (v) { v &= (v - 1ull); ++c; }
+            return c;
+        };
+        return pop64(lo) + pop64(hi);
+    }
+};
+
 struct HdPackSummary {
     bool enabled = false;
+    bool maskNativeOam = true;
     std::string activePackId;
     std::string activePackName;
     std::string activePackVersion;
@@ -163,13 +191,16 @@ struct HdPackSummary {
     size_t backgroundRuleCount = 0;
     size_t uiRuleCount = 0;
     bool hasCustomFont = false;
+    bool hasBitmapFont = false;
     std::string resolvedFontPath;
     size_t loadedTextureCount = 0;
     uint64_t textureGeneration = 0;
     size_t lastFrameBgQuads = 0;
     size_t lastFrameSpriteQuads = 0;
     size_t lastFrameUiQuads = 0;
+    size_t lastFrameMaskedOam = 0;
     uint64_t totalQuadsRendered = 0;
+    uint64_t totalOamMasked = 0;
     size_t dumpedAssetCount = 0;
     bool dumpLiveAssets = false;
 };
@@ -218,7 +249,17 @@ public:
 
     // Build replacement draw quads for the current frame. Strictly a no-op when
     // enableHdPack == false (and dumpLiveAssets == false).
-    void BuildFrameDrawCommands(const HdFrameInput& in, std::vector<HdDrawQuad>& outQuads);
+    // If outOamMask is non-null, sets bits for all hardware OAM slots [0..127]
+    // superseded by an HD Sprite or UI quad so native GBA pixels can be masked cleanly.
+    void BuildFrameDrawCommands(const HdFrameInput& in,
+                                std::vector<HdDrawQuad>& outQuads,
+                                HdOamMask* outOamMask = nullptr);
+
+    // Suppresses masked OAM slots in a 1024-byte OAM / shadow-OAM buffer by setting
+    // attr0 affineMode = 2 (0x0200, hardware OBJ disable) while preserving attr3
+    // affine parameters (PA/PB/PC/PD) untouched. Returns number of slots masked.
+    static size_t ApplyOamMaskToShadowBuffer(uint8_t* oam1024, size_t oamSize,
+                                             const HdOamMask& mask);
 
     // Dump newly encountered live OAM sprites & active room hashes to disk (PNG + JSON).
     void SetDumpDirectory(const std::filesystem::path& dir);
@@ -228,8 +269,10 @@ public:
     bool GetTextureData(uint32_t textureId, HdTextureRgba& outTex) const;
     uint64_t GetTextureGeneration() const;
 
-    // Active custom font info (for HdUiSystem integration).
+    // Active custom font info (for HdUiSystem & HdFontRenderer integration).
     bool GetActiveCustomFont(std::filesystem::path& outTtfPath, float& outSizePx, float& outGlyphScale) const;
+    bool GetActiveBitmapFont(uint32_t& outTextureId, int& outGlyphW, int& outGlyphH,
+                             int& outFirstChar, float& outGlyphScale) const;
 
     HdPackSummary GetSummary() const;
     void Reset();
@@ -280,7 +323,9 @@ private:
     size_t m_lastBgQuads = 0;
     size_t m_lastSpriteQuads = 0;
     size_t m_lastUiQuads = 0;
+    size_t m_lastMaskedOam = 0;
     uint64_t m_totalQuadsRendered = 0;
+    uint64_t m_totalOamMasked = 0;
 };
 
 } // namespace aria::graphics

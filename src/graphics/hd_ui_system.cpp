@@ -1,6 +1,7 @@
 #include "graphics/hd_ui_system.hpp"
 #include "config/config_system.hpp"
 #include "graphics/hd_asset_pack.hpp"
+#include "graphics/hd_font_renderer.hpp"
 
 #include <imgui.h>
 
@@ -113,6 +114,30 @@ void HdUiSystem::RenderOverlay(ImDrawList* drawList,
     }
 
     ImFont* font = ImGui::GetFont();
+    auto& ttfRenderer = HdFontRenderer::Get();
+    if (hdFonts) {
+        ttfRenderer.SyncActiveFont();
+    }
+    const bool useRealTtf = hdFonts && ttfRenderer.HasActiveFont();
+
+    auto measureTxt = [&](const std::string& s, float sizePx) -> ImVec2 {
+        if (useRealTtf) {
+            return ttfRenderer.MeasureText(s, sizePx);
+        }
+        return font ? font->CalcTextSizeA(sizePx, FLT_MAX, 0.0f, s.c_str()) : ImVec2(0.0f, sizePx);
+    };
+    auto drawTxt = [&](const std::string& s, const ImVec2& pos, float sizePx,
+                       ImU32 col, ImU32 shadowCol, float shadowOff, float maxRightX = 0.0f) {
+        if (useRealTtf) {
+            ttfRenderer.DrawText(drawList, s, pos, sizePx, col, shadowCol, shadowOff, maxRightX);
+        } else if (font) {
+            if ((shadowCol & 0xFF000000u) != 0u) {
+                drawList->AddText(font, sizePx, ImVec2(pos.x + shadowOff, pos.y + shadowOff),
+                                  shadowCol, s.c_str());
+            }
+            drawList->AddText(font, sizePx, pos, col, s.c_str());
+        }
+    };
 
     // 1. True Story Dialogue Panel (verified from text_window.c:395-410)
     // GBA win0H = 8..232, win0V = 124 +/- (opening * 32 / 36) -> 92..156.
@@ -146,7 +171,7 @@ void HdUiSystem::RenderOverlay(ImDrawList* drawList,
         }
 
         // Only draw speaker name & lines once the box is mostly open
-        if (hdFonts && openRatio >= 0.75f && font) {
+        if (hdFonts && openRatio >= 0.75f && (useRealTtf || font)) {
             float packGlyphScale = 1.0f;
             {
                 std::filesystem::path customTtf;
@@ -154,11 +179,17 @@ void HdUiSystem::RenderOverlay(ImDrawList* drawList,
                 float customScale = 1.0f;
                 if (HdAssetPackManager::Get().GetActiveCustomFont(customTtf, customSizePx, customScale)) {
                     packGlyphScale = customScale;
+                } else {
+                    uint32_t bmpTex = 0; int gw = 0, gh = 0, fc = 32; float bs = 1.0f;
+                    if (HdAssetPackManager::Get().GetActiveBitmapFont(bmpTex, gw, gh, fc, bs)) {
+                        packGlyphScale = bs;
+                    }
                 }
             }
-            const float textScale = std::clamp(
-                aria::config::ConfigSystem::Get().GetConfig().accessibility.textScale, 0.75f, 1.5f) *
-                packGlyphScale;
+            const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+            const float userFontScale = useRealTtf ? std::clamp(cfg.graphics.customTtfSizePx / 24.0f, 0.65f, 2.0f) : 1.0f;
+            const float textScale = std::clamp(cfg.accessibility.textScale, 0.75f, 1.5f) *
+                                    packGlyphScale * userFontScale;
             const float padX = 5.5f * scaleX;
             const float nameFontSize = std::clamp(8.5f * scaleY * textScale, 12.0f, 44.0f);
             const float bodyFontSize = std::clamp(9.8f * scaleY * textScale, 14.0f, 50.0f);
@@ -168,8 +199,7 @@ void HdUiSystem::RenderOverlay(ImDrawList* drawList,
             float textStartY = boxMin.y + 5.0f * scaleY;
             if (!dlg.speakerName.empty()) {
                 const ImVec2 namePos(boxMin.x + padX, boxMin.y + 3.0f * scaleY);
-                const ImVec2 nameSize = font->CalcTextSizeA(nameFontSize, FLT_MAX, 0.0f,
-                                                            dlg.speakerName.c_str());
+                const ImVec2 nameSize = measureTxt(dlg.speakerName, nameFontSize);
                 if (hdDialogueBox) {
                     const ImVec2 pillMin(namePos.x - 3.0f * scaleX, namePos.y - 1.0f * scaleY);
                     const ImVec2 pillMax(namePos.x + nameSize.x + 4.0f * scaleX,
@@ -177,11 +207,8 @@ void HdUiSystem::RenderOverlay(ImDrawList* drawList,
                     drawList->AddRectFilled(pillMin, pillMax, IM_COL32(36, 28, 52, 235), 3.0f);
                     drawList->AddRect(pillMin, pillMax, IM_COL32(215, 185, 110, 180), 3.0f, 0, 1.0f);
                 }
-                drawList->AddText(font, nameFontSize,
-                                  ImVec2(namePos.x + 1.0f, namePos.y + 1.0f),
-                                  IM_COL32(0, 0, 0, 230), dlg.speakerName.c_str());
-                drawList->AddText(font, nameFontSize, namePos,
-                                  IM_COL32(248, 218, 132, 255), dlg.speakerName.c_str());
+                drawTxt(dlg.speakerName, namePos, nameFontSize,
+                        IM_COL32(248, 218, 132, 255), IM_COL32(0, 0, 0, 230), 1.0f);
 
                 // Subtle separator hairline beneath nameplate
                 const float sepY = namePos.y + nameSize.y + 2.5f * scaleY;
@@ -202,12 +229,9 @@ void HdUiSystem::RenderOverlay(ImDrawList* drawList,
                 for (const auto& span : dlg.lines[li].spans) {
                     if (span.text.empty()) continue;
                     const ImU32 col = DialogueSpanColor(span.colorIndex);
-                    drawList->AddText(font, bodyFontSize,
-                                      ImVec2(curX + 1.2f, curY + 1.2f),
-                                      IM_COL32(0, 0, 0, 230), span.text.c_str());
-                    drawList->AddText(font, bodyFontSize,
-                                      ImVec2(curX, curY), col, span.text.c_str());
-                    const ImVec2 sz = font->CalcTextSizeA(bodyFontSize, FLT_MAX, 0.0f, span.text.c_str());
+                    drawTxt(span.text, ImVec2(curX, curY), bodyFontSize,
+                            col, IM_COL32(0, 0, 0, 230), 1.2f, clipMaxX);
+                    const ImVec2 sz = measureTxt(span.text, bodyFontSize);
                     curX += sz.x;
                     if (curX >= clipMaxX) break;
                 }
@@ -257,6 +281,7 @@ void HdUiSystem::RenderOverlay(ImDrawList* drawList,
         drawList->AddRect(boxMin, boxMax, IM_COL32(195, 175, 115, 180), 6.0f, 0, 1.5f);
     }
 
+    const float legacyFontPx = std::clamp(8.0f * scaleY, 12.0f, 36.0f);
     for (const auto& item : textsCopy) {
         const float posX = vpX + (extraLeftPx + item.tileX * 8.0f) * scaleX;
         const float posY = vpY + (item.tileY * 8.0f) * scaleY;
@@ -268,8 +293,8 @@ void HdUiSystem::RenderOverlay(ImDrawList* drawList,
             textColor = IM_COL32(140, 210, 255, 255);
         }
 
-        drawList->AddText(ImVec2(posX + 1.0f, posY + 1.0f), IM_COL32(0, 0, 0, 220), item.text.c_str());
-        drawList->AddText(ImVec2(posX, posY), textColor, item.text.c_str());
+        drawTxt(item.text, ImVec2(posX, posY), legacyFontPx,
+                textColor, IM_COL32(0, 0, 0, 220), 1.0f);
     }
 }
 

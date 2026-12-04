@@ -55,6 +55,7 @@
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "graphics/combat_overlay_imgui.hpp"
 #include "graphics/hd_asset_renderer.hpp"
+#include "graphics/hd_font_renderer.hpp"
 #endif
 
 // PPU widescreen-margin pillarbox policy & tilemap provider
@@ -67,6 +68,7 @@ static std::vector<uint8_t> g_romBuffer;
 static std::vector<uint8_t> g_iwramSnapshot(0x2100, 0);
 static std::mutex g_hdQuadsMutex;
 static std::vector<aria::graphics::HdDrawQuad> g_hdDrawQuads;
+static uint64_t g_hdOamTransferFrame = UINT64_MAX;
 static std::atomic<bool> g_windowFocused{true};
 static uint64_t g_currentFrameCount = 0;
 static uint8_t* g_activeEwram = nullptr;
@@ -211,6 +213,65 @@ void AriaFunctionEntryHook(uint32_t entryPc) {
     // Verified PlaySong(u16 cmd) (0x080D7910): P8 replacement OST & audio state hook
     if (entryPc == Functions::PLAY_SONG) {
         aria::audio::AudioSystem::Get().OnPlaySong(static_cast<uint16_t>(g_cpu.R[0] & 0xFFFFu));
+    }
+
+    // Verified Obj_TransferToOam (0x0803E594): P7 frame-synchronous OAM snapshot,
+    // HD quad generation, and opt-in native OAM masking immediately before VBlank
+    // DMA uploads gOamBuffer[start..start+127] to OAM_BASE (strictly inert when disabled).
+    if (entryPc == Functions::OBJ_TRANSFER_TO_OAM) {
+        const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+        if (cfg.graphics.enableHdPack || cfg.graphics.hdPackDumpLiveAssets) {
+            if (gba::GbaBus* bus = gbarecomp::active_bus()) {
+                uint8_t* iwram = bus->iwram_ptr();
+                if (iwram) {
+                    const uint16_t objFlags = *reinterpret_cast<const uint16_t*>(iwram + Iwram::OBJ_STATE + 4u);
+                    if ((objFlags & 1u) != 0u) {
+                        const int16_t layeredCount = *reinterpret_cast<const int16_t*>(iwram + Iwram::OBJ_STATE + 2u);
+                        int start = 0;
+                        if (layeredCount > 0x80 && (objFlags & 2u) != 0u) {
+                            start = std::clamp<int>(layeredCount - 0x80, 0, 0x80);
+                        }
+                        uint8_t* shadowWindow = iwram + Iwram::OAM_BUFFER + static_cast<size_t>(start) * 8u;
+                        uint8_t unmaskedOam[1024];
+                        std::memcpy(unmaskedOam, shadowWindow, sizeof(unmaskedOam));
+
+                        aria::graphics::HdFrameInput hdIn;
+                        hdIn.ewram = g_activeEwram ? g_activeEwram : bus->ewram_ptr();
+                        hdIn.ewramSize = g_activeEwram ? g_activeEwramSize : aria::symbols::EWRAM_SIZE;
+                        hdIn.iwram = iwram;
+                        hdIn.iwramSize = aria::symbols::IWRAM_SIZE;
+                        hdIn.vram = bus->vram_ptr();
+                        hdIn.vramSize = aria::symbols::VRAM_SIZE;
+                        hdIn.oam = unmaskedOam;
+                        hdIn.oamSize = sizeof(unmaskedOam);
+                        hdIn.pal = bus->pal_ptr();
+                        hdIn.palSize = aria::symbols::PAL_SIZE;
+                        hdIn.rom = g_romBuffer.data();
+                        hdIn.romSize = g_romBuffer.size();
+                        hdIn.dispCnt = bus_read_u16(aria::symbols::IO_BASE + 0x0000);
+                        const bool wide = (cfg.display.aspectRatio == aria::config::AspectRatioMode::Widescreen_16_9);
+                        hdIn.viewWidth = wide ? 284 : 240;
+                        hdIn.extraLeft = wide ? 22 : 0;
+                        hdIn.frameCount = g_currentFrameCount;
+
+                        aria::graphics::HdOamMask oamMask;
+                        std::vector<aria::graphics::HdDrawQuad> built;
+                        aria::graphics::HdAssetPackManager::Get().BuildFrameDrawCommands(
+                            hdIn, built,
+                            (cfg.graphics.enableHdPack && cfg.graphics.hdPackMaskNativeOam) ? &oamMask : nullptr);
+
+                        if (cfg.graphics.enableHdPack && cfg.graphics.hdPackMaskNativeOam && oamMask.Any()) {
+                            aria::graphics::HdAssetPackManager::ApplyOamMaskToShadowBuffer(
+                                shadowWindow, sizeof(unmaskedOam), oamMask);
+                        }
+
+                        std::lock_guard<std::mutex> lock(g_hdQuadsMutex);
+                        g_hdDrawQuads = std::move(built);
+                        g_hdOamTransferFrame = g_currentFrameCount;
+                    }
+                }
+            }
+        }
     }
 
 #if defined(GBARECOMP_RUNTIME_UI)
@@ -377,32 +438,36 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
 
     const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
 
-    // P7 Modular HD Asset Replacement Pipeline (strictly zero-work when disabled)
+    // P7 Modular HD Asset Replacement Pipeline (strictly zero-work when disabled;
+    // skipped here if Obj_TransferToOam already generated this frame's quads & OAM mask)
     if (cfg.graphics.enableHdPack || cfg.graphics.hdPackDumpLiveAssets) {
-        if (gba::GbaBus* bus = gbarecomp::active_bus()) {
-            aria::graphics::HdFrameInput hdIn;
-            hdIn.ewram = ewram;
-            hdIn.ewramSize = ewramSize;
-            hdIn.iwram = bus->iwram_ptr();
-            hdIn.iwramSize = aria::symbols::IWRAM_SIZE;
-            hdIn.vram = bus->vram_ptr();
-            hdIn.vramSize = aria::symbols::VRAM_SIZE;
-            hdIn.oam = bus->oam_ptr();
-            hdIn.oamSize = aria::symbols::OAM_SIZE;
-            hdIn.pal = bus->pal_ptr();
-            hdIn.palSize = aria::symbols::PAL_SIZE;
-            hdIn.rom = g_romBuffer.data();
-            hdIn.romSize = g_romBuffer.size();
-            hdIn.dispCnt = bus_read_u16(aria::symbols::IO_BASE + 0x0000);
-            const bool wide = (cfg.display.aspectRatio == aria::config::AspectRatioMode::Widescreen_16_9);
-            hdIn.viewWidth = wide ? 284 : 240;
-            hdIn.extraLeft = wide ? 22 : 0;
-            hdIn.frameCount = g_currentFrameCount;
+        const bool alreadyBuilt = (g_hdOamTransferFrame == g_currentFrameCount);
+        if (!alreadyBuilt) {
+            if (gba::GbaBus* bus = gbarecomp::active_bus()) {
+                aria::graphics::HdFrameInput hdIn;
+                hdIn.ewram = ewram;
+                hdIn.ewramSize = ewramSize;
+                hdIn.iwram = bus->iwram_ptr();
+                hdIn.iwramSize = aria::symbols::IWRAM_SIZE;
+                hdIn.vram = bus->vram_ptr();
+                hdIn.vramSize = aria::symbols::VRAM_SIZE;
+                hdIn.oam = bus->oam_ptr();
+                hdIn.oamSize = aria::symbols::OAM_SIZE;
+                hdIn.pal = bus->pal_ptr();
+                hdIn.palSize = aria::symbols::PAL_SIZE;
+                hdIn.rom = g_romBuffer.data();
+                hdIn.romSize = g_romBuffer.size();
+                hdIn.dispCnt = bus_read_u16(aria::symbols::IO_BASE + 0x0000);
+                const bool wide = (cfg.display.aspectRatio == aria::config::AspectRatioMode::Widescreen_16_9);
+                hdIn.viewWidth = wide ? 284 : 240;
+                hdIn.extraLeft = wide ? 22 : 0;
+                hdIn.frameCount = g_currentFrameCount;
 
-            std::vector<aria::graphics::HdDrawQuad> built;
-            aria::graphics::HdAssetPackManager::Get().BuildFrameDrawCommands(hdIn, built);
-            std::lock_guard<std::mutex> lock(g_hdQuadsMutex);
-            g_hdDrawQuads = std::move(built);
+                std::vector<aria::graphics::HdDrawQuad> built;
+                aria::graphics::HdAssetPackManager::Get().BuildFrameDrawCommands(hdIn, built, nullptr);
+                std::lock_guard<std::mutex> lock(g_hdQuadsMutex);
+                g_hdDrawQuads = std::move(built);
+            }
         }
     } else {
         std::lock_guard<std::mutex> lock(g_hdQuadsMutex);
@@ -1282,15 +1347,31 @@ bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
 
     if (contains("\"hd_pack_status\"")) {
         const auto s = aria::graphics::HdAssetPackManager::Get().GetSummary();
-        char buf[384];
+        const auto& gCfg = aria::config::ConfigSystem::Get().GetConfig().graphics;
+        aria::graphics::HdFontMetricsSummary fs;
+#if defined(GBARECOMP_RUNTIME_UI)
+        fs = aria::graphics::HdFontRenderer::Get().GetStatus();
+#endif
+        char buf[640];
         std::snprintf(buf, sizeof(buf),
-            "{\"ok\":true,\"enabled\":%s,\"pack_id\":\"%s\",\"available\":%zu,"
+            "{\"ok\":true,\"enabled\":%s,\"mask_native_oam\":%s,\"pack_id\":\"%s\",\"available\":%zu,"
             "\"sprite_rules\":%zu,\"bg_rules\":%zu,\"ui_rules\":%zu,\"textures\":%zu,"
-            "\"bg_quads\":%zu,\"sprite_quads\":%zu,\"ui_quads\":%zu,\"total_quads\":%llu,\"dumped\":%zu}",
-            s.enabled ? "true" : "false", s.activePackId.c_str(), s.availablePacks.size(),
+            "\"bg_quads\":%zu,\"sprite_quads\":%zu,\"ui_quads\":%zu,\"masked_oam\":%zu,"
+            "\"total_quads\":%llu,\"total_masked_oam\":%llu,\"dumped\":%zu,"
+            "\"custom_ttf_enabled\":%s,\"ttf_loaded\":%s,\"ttf_family\":\"%s\","
+            "\"ttf_glyphs\":%zu,\"ttf_atlas_w\":%d,\"ttf_atlas_h\":%d}",
+            s.enabled ? "true" : "false",
+            s.maskNativeOam ? "true" : "false",
+            s.activePackId.c_str(), s.availablePacks.size(),
             s.spriteRuleCount, s.backgroundRuleCount, s.uiRuleCount, s.loadedTextureCount,
-            s.lastFrameBgQuads, s.lastFrameSpriteQuads, s.lastFrameUiQuads,
-            static_cast<unsigned long long>(s.totalQuadsRendered), s.dumpedAssetCount);
+            s.lastFrameBgQuads, s.lastFrameSpriteQuads, s.lastFrameUiQuads, s.lastFrameMaskedOam,
+            static_cast<unsigned long long>(s.totalQuadsRendered),
+            static_cast<unsigned long long>(s.totalOamMasked),
+            s.dumpedAssetCount,
+            gCfg.enableCustomTtfFont ? "true" : "false",
+            fs.loaded ? "true" : "false",
+            fs.familyName.c_str(),
+            fs.glyphCount, fs.atlasWidth, fs.atlasHeight);
         out = buf;
         return true;
     }
@@ -1722,6 +1803,9 @@ int main(int argc, char* argv[]) {
         hdMgr.SetDumpDirectory(exeDir / "hd_dumps");
         hdMgr.SetConfig(configSystem.GetConfig().graphics);
         hdMgr.ScanAndLoad();
+#if defined(GBARECOMP_RUNTIME_UI)
+        aria::graphics::HdFontRenderer::Get().SetSearchDirs({exeDir, std::filesystem::current_path()});
+#endif
     }
 
     // Initialize P8 Audio & Replacement Soundtrack Engine (WAV / OGG / FLAC + P6 mod overlays)
@@ -1836,6 +1920,7 @@ int main(int argc, char* argv[]) {
     const int exitCode = gbarecomp::run_game(static_cast<int>(cArgs.size()), cArgs.data(), opts);
 #if defined(GBARECOMP_RUNTIME_UI)
     aria::ui::ShutdownSaveStateBrowserUi();
+    aria::graphics::HdFontRenderer::Get().Shutdown();
     aria::graphics::HdAssetRenderer::Get().ClearCache();
 #endif
     aria::platform::Diagnostics::Get().UninstallCrashHandlers();

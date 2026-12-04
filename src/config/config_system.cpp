@@ -95,7 +95,11 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
                 else if (key == "hdPackUi") m_config.graphics.hdPackUi = (val == "true" || val == "1");
                 else if (key == "hdPackFonts") m_config.graphics.hdPackFonts = (val == "true" || val == "1");
                 else if (key == "hdPackLinearFilter") m_config.graphics.hdPackLinearFilter = (val == "true" || val == "1");
+                else if (key == "hdPackMaskNativeOam") m_config.graphics.hdPackMaskNativeOam = (val == "true" || val == "1");
                 else if (key == "hdPackDumpLiveAssets") m_config.graphics.hdPackDumpLiveAssets = (val == "true" || val == "1");
+                else if (key == "enableCustomTtfFont") m_config.graphics.enableCustomTtfFont = (val == "true" || val == "1");
+                else if (key == "customTtfFontPath") m_config.graphics.customTtfFontPath = val;
+                else if (key == "customTtfSizePx") m_config.graphics.customTtfSizePx = std::clamp(std::stof(val), 12.0f, 64.0f);
             } else if (currentSection == "Audio") {
                 if (key == "mode") m_config.audio.mode = static_cast<AudioMode>(std::stoi(val));
                 else if (key == "masterVolume") m_config.audio.masterVolume = std::stof(val);
@@ -235,7 +239,11 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     file << "hdPackUi = " << (m_config.graphics.hdPackUi ? "true" : "false") << "\n";
     file << "hdPackFonts = " << (m_config.graphics.hdPackFonts ? "true" : "false") << "\n";
     file << "hdPackLinearFilter = " << (m_config.graphics.hdPackLinearFilter ? "true" : "false") << "\n";
-    file << "hdPackDumpLiveAssets = " << (m_config.graphics.hdPackDumpLiveAssets ? "true" : "false") << "\n\n";
+    file << "hdPackMaskNativeOam = " << (m_config.graphics.hdPackMaskNativeOam ? "true" : "false") << "\n";
+    file << "hdPackDumpLiveAssets = " << (m_config.graphics.hdPackDumpLiveAssets ? "true" : "false") << "\n";
+    file << "enableCustomTtfFont = " << (m_config.graphics.enableCustomTtfFont ? "true" : "false") << "\n";
+    file << "customTtfFontPath = " << m_config.graphics.customTtfFontPath << "\n";
+    file << "customTtfSizePx = " << m_config.graphics.customTtfSizePx << "\n\n";
 
     file << "[Audio]\n";
     file << "mode = " << static_cast<int>(m_config.audio.mode) << "\n";

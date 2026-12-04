@@ -69,12 +69,16 @@ struct GraphicsConfig {
     bool hdPackUi = true;
     bool hdPackFonts = true;
     bool hdPackLinearFilter = true;
+    bool hdPackMaskNativeOam = true;
     bool hdPackDumpLiveAssets = false;
     bool hdBackgrounds = false;
     bool hdUI = true;
     bool hdPortraits = true;
     bool hdFonts = true;
     bool hdDialogueBox = true;
+    bool enableCustomTtfFont = true;
+    std::string customTtfFontPath;
+    float customTtfSizePx = 24.0f;
     bool adaptiveWidescreen = true;
     bool bilinearFiltering = false;
 };
