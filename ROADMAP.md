@@ -15,7 +15,7 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 | **P4** | **Adaptive Widescreen & High-Refresh Interpolation** | 🟢 Complete |
 | **P5** | **Game-Aware Cheats & Quality-of-Life Enhancements** | 🟢 Complete |
 | **P6** | **Modding Engine & Mod Manifests** | 🟢 Complete |
-| **P7** | **Modular HD Graphics Replacement Pipeline** | ⚪ Pending |
+| **P7** | **Modular HD Graphics Replacement Pipeline** | 🟢 Complete |
 | **P8** | **Enhanced Audio & Replacement Soundtrack Packs** | 🟢 Complete |
 | **P9** | **Steam Deck Optimization, Achievements & Polish** | 🟢 Complete |
 | **P10**| **Android ARM64 Architecture & Touch Overlay** | 🟢 Complete |
@@ -94,9 +94,9 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 - [x] Add CRC32-validated atomic mod state serialization and rollback for save states and deterministic rewind (`AMOD` binary envelope).
 
 ### P7 — HD Asset Replacement Pipeline
-- [ ] Build automated ROM asset extractor and hash database generator.
-- [ ] Implement runtime texture replacement engine for sprites, backgrounds, UI, and fonts.
-- [ ] Support modular HD packs with custom atlas alignment and pivot preservation.
+- [x] Build automated ROM asset extractor and hash database generator (`scripts/extract_rom_assets.py`): zero-dependency Python CLI validating USA v1.0 SHA-1, decompressing GBA LZ77 resources across all 12 castle areas / 343 rooms (`sAreaRoomTables`, 117 unique BG tilesets, 22,009 8×8 tiles, 13 area-name UI banners, font atlas), emitting deterministic FNV-1a 64-bit `asset_hashes.json`, optional reference RGBA PNGs (`--dump-png`), and starter modular `pack.json` skeletons (`--scaffold-pack`).
+- [x] Implement runtime texture replacement engine for sprites, backgrounds, UI, and fonts (`src/graphics/hd_asset_pack.cpp`, `src/graphics/hd_asset_renderer.cpp`): decodes PNG/TGA/BMP/JPG via `stb_image`, uploads GPU-cached `SDL_Texture` objects rendered at native host resolution (1080p/1440p/4K) through `ImGui::GetBackgroundDrawList()`, integrates P6 Modding VFS asset overrides and 120/144+ Hz sub-frame interpolation, and includes a live OAM PNG/hash dumper (`hd_dumps/`) for pack authors — strictly zero-work when disabled.
+- [x] Support modular HD packs with custom atlas alignment and pivot preservation: `pack.json` manifests with custom atlas sub-rects (`atlas_x/y/w/h`), exact `cvaos` `SpriteFrame::originX/originY` pivot preservation with H/V mirroring and `gObjAffine` rotation/scale, per-category toggles (`Sprites`, `Backgrounds`, `UI & Portraits`, `Custom Fonts`, `Linear/Nearest` filtering) synchronized in both the Esc Settings Menu and `F10` Interactive Overlay (Tab 9: `HD Packs (P7)`).
 
 ### P8 — Enhanced Audio & Replacement Soundtracks
 - [x] Implement host-side audio mixer with high-quality Catmull-Rom cubic interpolation (`src/audio/audio_system.cpp`, `src/audio/sdl_audio_output.cpp`).

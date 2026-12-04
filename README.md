@@ -49,6 +49,7 @@ Recompilation is a different engineering approach from emulation, not a strictly
 - **120/144/240+ Hz Sub-Frame Interpolation**: Captures 16.16 fixed-point `entityData[0..0xCF]` and `bgInfo[0..3]` camera scroll between 59.73 Hz logic ticks with automatic room/mode/teleport discontinuity snapping.
 - **Online Soul Trade over TCP/LAN**: Cross-platform non-blocking TCP Host/Client bridge synchronizing the decompiled GBA Multi-SIO link state machine (`sMultiSioSyncState`, `sLinkFrameState`, `REG_SIOCNT`) plus direct overlay soul trading with `sKeySouls` enforcement.
 - **Dual UI Control Surface (Esc Settings + `F10` Quick Feature Overlay)**: Every new feature has synchronized on/off toggles and live controls in both the `Esc` Settings Menu and the tabbed `F10` Interactive Overlay Menu.
+- **P7 Modular HD Asset Replacement Pipeline**: Zero-dependency ROM asset extractor & FNV-1a 64-bit hash database generator (`scripts/extract_rom_assets.py`, indexing all 12 castle areas / 343 rooms / 117 unique BG tilesets / 22,009 tiles / UI / fonts + starter `pack.json` scaffolding), GPU-cached native-resolution PNG/TGA/BMP replacement engine (`src/graphics/hd_asset_pack.cpp`, `src/graphics/hd_asset_renderer.cpp`) for sprites, backgrounds, UI/portraits, and custom fonts with custom atlas sub-rects, exact `SpriteFrame::originX/originY` pivot preservation, `gObjAffine` rotation/scale, P6 Mod VFS texture overrides, live OAM asset dumping (`hd_dumps/`), and synchronized Esc Settings + `F10` Overlay controls.
 - **P9 Accessibility & Steam Deck Optimization**: Opt-in **Reduce Flashing** (photosensitivity damping of `paletteInvert`, bright solid-color fades, and hardware whiteouts while preserving dark room transitions), **Reduce Screen Shake**, **High-Contrast Mode** (overlay + framebuffer LUT), **Hold-to-Turbo Attack**, live **UI & Text Scaling (`0.75×–2.0×`)**, automatic **Steam Deck** detection with 1280×800 handheld preset, and one-click **Steam Input `.vdf` profile export** (`profiles/steam_deck_aria.vdf`).
 - **P9 In-Game Achievements & Toast Notifications**: 19 read-only decomp-backed milestones (story progression, bosses, exact 114-soul & 848-cell 100.0% completion, Lv 50, 100kG, Boss Rush, Hard/Julius clear) with automatic pause while gameplay cheats are active, JSON persistence (`aria_achievements.json`), and animated unlock toasts.
 - **P9 Performance Profiler (`F11`) & Crash Diagnostics**: Live 240-sample frame-time sparkline HUD (FPS, 1% low FPS, avg/min/max/p99 ms, jank counter), lock-free guest breadcrumbs, fatal signal / Windows SEH crash logger (`aria_crash.log`), and one-click diagnostic report export (`aria_diagnostics.log`).
@@ -65,8 +66,7 @@ Recompilation is a different engineering approach from emulation, not a strictly
 - Cheats: **Infinite HP**, **Infinite MP**, **Infinite Hearts**, **Invincibility**, **One-Hit Kill**, **EXP Multiplier (1×–16×)**, and **Guaranteed Soul Drops**.
 - One-shot grants: all bullet / guardian / enchant / ability souls, all weapons, all armor and accessories, all consumables, and a full map reveal (with automated timestamped backup saves).
 
-**Scaffolded for future phases**:
-- Modular HD asset replacement pipeline (P7).
+**Roadmap status**: All phases **P0–P10** are complete (see [ROADMAP.md](ROADMAP.md) for the full breakdown).
 
 ---
 
@@ -159,9 +159,9 @@ cmake --build build --target aria_recomp
 # 1. Verify C++ offsets & symbol tables against third_party/cvaos (LoadsOfBytes/cvaos-decomp)
 python scripts/verify_decomp_symbols.py
 
-# 2. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats, QoL, Graphics/Interpolation, Audio FLAC/OGG/WAV, Mods, Practice/Randomizer, Soul Trade TCP, P9 Accessibility/Achievements/Diagnostics)
-cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol test_qol_suite test_graphics_suite test_audio_system test_mod_manager test_practice_randomizer test_soul_trade_net test_p9_polish
-ctest --test-dir build --output-on-failure -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest|QolSuiteTest|GraphicsSuiteTest|AudioSystemTest|ModManagerTest|PracticeRandomizerTest|SoulTradeNetTest|P9PolishTest"
+# 2. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats, QoL, Graphics/Interpolation, Audio FLAC/OGG/WAV, Mods, Practice/Randomizer, Soul Trade TCP, P9 Accessibility/Achievements/Diagnostics, P7 HD Asset Packs)
+cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol test_qol_suite test_graphics_suite test_audio_system test_mod_manager test_practice_randomizer test_soul_trade_net test_p9_polish test_hd_asset_pack
+ctest --test-dir build --output-on-failure -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest|QolSuiteTest|GraphicsSuiteTest|AudioSystemTest|ModManagerTest|PracticeRandomizerTest|SoulTradeNetTest|P9PolishTest|HdAssetPackTest"
 
 # 3. Recompilation Coverage & Runtime Misses Oracle (asserts 0 misses, 0 interpreted insns)
 python tests/test_misses.py

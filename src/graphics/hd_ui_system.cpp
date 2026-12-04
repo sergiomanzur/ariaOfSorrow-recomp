@@ -1,4 +1,6 @@
 #include "graphics/hd_ui_system.hpp"
+#include "config/config_system.hpp"
+#include "graphics/hd_asset_pack.hpp"
 
 #include <imgui.h>
 
@@ -145,9 +147,21 @@ void HdUiSystem::RenderOverlay(ImDrawList* drawList,
 
         // Only draw speaker name & lines once the box is mostly open
         if (hdFonts && openRatio >= 0.75f && font) {
+            float packGlyphScale = 1.0f;
+            {
+                std::filesystem::path customTtf;
+                float customSizePx = 22.0f;
+                float customScale = 1.0f;
+                if (HdAssetPackManager::Get().GetActiveCustomFont(customTtf, customSizePx, customScale)) {
+                    packGlyphScale = customScale;
+                }
+            }
+            const float textScale = std::clamp(
+                aria::config::ConfigSystem::Get().GetConfig().accessibility.textScale, 0.75f, 1.5f) *
+                packGlyphScale;
             const float padX = 5.5f * scaleX;
-            const float nameFontSize = std::clamp(8.5f * scaleY, 12.0f, 40.0f);
-            const float bodyFontSize = std::clamp(9.8f * scaleY, 14.0f, 46.0f);
+            const float nameFontSize = std::clamp(8.5f * scaleY * textScale, 12.0f, 44.0f);
+            const float bodyFontSize = std::clamp(9.8f * scaleY * textScale, 14.0f, 50.0f);
             const float lineStep = 13.5f * scaleY;
 
             // Speaker Nameplate (GBA row 12 -> y = 96..108)

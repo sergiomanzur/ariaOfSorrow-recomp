@@ -12,6 +12,7 @@
 #include "gameplay/practice_randomizer.hpp"
 #include "gameplay/qol_system.hpp"
 #include "graphics/frame_interpolation.hpp"
+#include "graphics/hd_asset_pack.hpp"
 #include "mods/mod_manager.hpp"
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
@@ -37,6 +38,7 @@ void PushConfigToSystems() {
     aria::gameplay::PracticeRandomizer::Get().SetRandomizerConfig(cfg.randomizer);
     aria::graphics::FrameInterpolation::Get().SetEnabled(
         cfg.display.frameInterpolation, cfg.display.targetRefreshRate);
+    aria::graphics::HdAssetPackManager::Get().SetConfig(cfg.graphics);
     aria::net::SoulTradeNet::Get().SetConfig(cfg.network);
     aria::platform::AccessibilityAndDeck::Get().SetConfig(cfg.accessibility);
     aria::gameplay::AchievementSystem::Get().SetConfig(cfg.achievements);
@@ -110,6 +112,17 @@ constexpr const char* kKeyGraphicsAdaptiveWidescreen = "graphics.adaptive_widesc
 constexpr const char* kKeyGraphicsHdBackground       = "graphics.hd_background";
 constexpr const char* kKeyGraphicsHdFonts            = "graphics.hd_fonts";
 constexpr const char* kKeyGraphicsHdDialogue         = "graphics.hd_dialogue";
+// P7 Modular HD Asset Replacement Pipeline
+constexpr const char* kKeyHdPackEnable               = "hd_pack.enable";
+constexpr const char* kKeyHdPackName                 = "hd_pack.pack_name";
+constexpr const char* kKeyHdPackSprites              = "hd_pack.sprites";
+constexpr const char* kKeyHdPackBackgrounds          = "hd_pack.backgrounds";
+constexpr const char* kKeyHdPackUi                   = "hd_pack.ui";
+constexpr const char* kKeyHdPackFonts                = "hd_pack.fonts";
+constexpr const char* kKeyHdPackLinearFilter         = "hd_pack.linear_filter";
+constexpr const char* kKeyHdPackDumpLive             = "hd_pack.dump_live";
+constexpr const char* kKeyHdPackCycle                = "hd_pack.cycle_pack";
+constexpr const char* kKeyHdPackReload               = "hd_pack.reload";
 
 // P8 Audio & OGG/FLAC/WAV Replacement Soundtrack
 constexpr const char* kKeyAudioMode          = "aria_audio.mode";
@@ -390,6 +403,57 @@ const RecompRuntimeUiItem kItems[] = {
         kKeyGraphicsHdDialogue, "Graphics", "HD dialogue styling",
         "Renders sleek high-resolution dialogue box frames and backdrop styling.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    // P7 Modular HD Asset Replacement Pipeline
+    {
+        kKeyHdPackEnable, "Graphics", "Enable Modular HD Asset Pack (P7)",
+        "Enables runtime HD replacement textures (sprites, backgrounds, UI, fonts) with custom atlas & pivot preservation.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyHdPackName, "Graphics", "Active HD pack folder",
+        "Pack ID under hd_packs/ (or supplied by active P6 mods) containing pack.json.",
+        RECOMP_RUNTIME_UI_TEXT, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyHdPackSprites, "Graphics", "HD Pack: Replace sprites",
+        "Replaces matched entity & OAM sprites using pack atlases with exact SpriteFrame pivot preservation.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyHdPackBackgrounds, "Graphics", "HD Pack: Replace backgrounds",
+        "Replaces matched room/area backdrops and tileset hashes with high-resolution artwork.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyHdPackUi, "Graphics", "HD Pack: Replace UI & portraits",
+        "Replaces dialogue portraits, HUD frames, and matched UI graphics with HD pack assets.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyHdPackFonts, "Graphics", "HD Pack: Custom pack fonts",
+        "Applies custom typography settings and font scaling defined by the active HD pack.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyHdPackLinearFilter, "Graphics", "HD Pack: Smooth linear filtering",
+        "Uses bilinear filtering for HD pack textures (turn OFF for crisp nearest-neighbor pixel art).",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyHdPackDumpLive, "Graphics", "HD Pack: Dump live assets (pack authoring)",
+        "Automatically captures newly seen live OAM sprites as PNG + FNV-1a hashes under hd_dumps/.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyHdPackCycle, "Graphics", "Cycle active HD pack",
+        "Switches to the next discovered modular HD pack under hd_packs/ or P6 mods.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyHdPackReload, "Graphics", "Reload HD asset packs",
+        "Rescans hd_packs/ and active P6 mod asset overlays, refreshing GPU texture caches.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
     },
     // P8 Audio & OGG/FLAC/WAV Replacement Soundtrack
     {
@@ -686,6 +750,13 @@ int AriaUiGet(const char* key, int* valueOut) {
     if (std::strcmp(key, kKeyGraphicsHdBackground) == 0) { *valueOut = cfg.graphics.hdBackgrounds ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyGraphicsHdFonts) == 0) { *valueOut = cfg.graphics.hdFonts ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyGraphicsHdDialogue) == 0) { *valueOut = cfg.graphics.hdDialogueBox ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyHdPackEnable) == 0) { *valueOut = cfg.graphics.enableHdPack ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyHdPackSprites) == 0) { *valueOut = cfg.graphics.hdPackSprites ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyHdPackBackgrounds) == 0) { *valueOut = cfg.graphics.hdPackBackgrounds ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyHdPackUi) == 0) { *valueOut = cfg.graphics.hdPackUi ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyHdPackFonts) == 0) { *valueOut = cfg.graphics.hdPackFonts ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyHdPackLinearFilter) == 0) { *valueOut = cfg.graphics.hdPackLinearFilter ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyHdPackDumpLive) == 0) { *valueOut = cfg.graphics.hdPackDumpLiveAssets ? 1 : 0; return 1; }
 
     if (std::strcmp(key, kKeyAudioMode) == 0) { *valueOut = static_cast<int>(cfg.audio.mode); return 1; }
     if (std::strcmp(key, kKeyAudioCompressedOst) == 0) { *valueOut = cfg.audio.enableCompressedAudio ? 1 : 0; return 1; }
@@ -777,6 +848,13 @@ int AriaUiSet(const char* key, int value) {
     else if (std::strcmp(key, kKeyGraphicsHdBackground) == 0) { cfg.graphics.hdBackgrounds = value != 0; }
     else if (std::strcmp(key, kKeyGraphicsHdFonts) == 0) { cfg.graphics.hdFonts = value != 0; }
     else if (std::strcmp(key, kKeyGraphicsHdDialogue) == 0) { cfg.graphics.hdDialogueBox = value != 0; }
+    else if (std::strcmp(key, kKeyHdPackEnable) == 0) { cfg.graphics.enableHdPack = value != 0; }
+    else if (std::strcmp(key, kKeyHdPackSprites) == 0) { cfg.graphics.hdPackSprites = value != 0; }
+    else if (std::strcmp(key, kKeyHdPackBackgrounds) == 0) { cfg.graphics.hdPackBackgrounds = value != 0; }
+    else if (std::strcmp(key, kKeyHdPackUi) == 0) { cfg.graphics.hdPackUi = value != 0; }
+    else if (std::strcmp(key, kKeyHdPackFonts) == 0) { cfg.graphics.hdPackFonts = value != 0; }
+    else if (std::strcmp(key, kKeyHdPackLinearFilter) == 0) { cfg.graphics.hdPackLinearFilter = value != 0; }
+    else if (std::strcmp(key, kKeyHdPackDumpLive) == 0) { cfg.graphics.hdPackDumpLiveAssets = value != 0; }
     else if (std::strcmp(key, kKeyAudioMode) == 0) {
         cfg.audio.mode = static_cast<aria::config::AudioMode>(std::clamp(value, 0, 2));
     } else if (std::strcmp(key, kKeyAudioCompressedOst) == 0) { cfg.audio.enableCompressedAudio = value != 0; }
@@ -832,6 +910,21 @@ int AriaUiAction(const char* key) {
         if (cfg.audio.mode == aria::config::AudioMode::Replacement) {
             aria::audio::AudioSystem::Get().LoadMusicPack(cfg.audio.replacementMusicPack);
         }
+        aria::graphics::HdAssetPackManager::Get().ScanAndLoad();
+        return 1;
+    }
+    if (std::strcmp(key, kKeyHdPackCycle) == 0) {
+        if (aria::graphics::HdAssetPackManager::Get().CycleActivePack(1)) {
+            auto& fullCfg = aria::config::ConfigSystem::Get().GetConfig();
+            fullCfg.graphics.activeHdPackName =
+                aria::graphics::HdAssetPackManager::Get().GetSummary().activePackId;
+            SaveAndPushConfig();
+            return 1;
+        }
+        return 0;
+    }
+    if (std::strcmp(key, kKeyHdPackReload) == 0) {
+        aria::graphics::HdAssetPackManager::Get().ScanAndLoad();
         return 1;
     }
     if (std::strcmp(key, kKeyPracticeWarpNow) == 0) {
@@ -950,6 +1043,14 @@ int AriaUiEnabled(const char* key) {
         if (std::strcmp(key, kKeyModsEnable) == 0) return 1;
         return cfg.mods.enableMods ? 1 : 0;
     }
+    if (std::strncmp(key, "hd_pack.", 8) == 0) {
+        if (std::strcmp(key, kKeyHdPackEnable) == 0 ||
+            std::strcmp(key, kKeyHdPackDumpLive) == 0 ||
+            std::strcmp(key, kKeyHdPackReload) == 0) {
+            return 1;
+        }
+        return cfg.graphics.enableHdPack ? 1 : 0;
+    }
     if (std::strncmp(key, "practice.", 9) == 0) {
         if (std::strcmp(key, kKeyPracticeEnable) == 0 ||
             std::strcmp(key, kKeyPracticeDebugEnable) == 0) return 1;
@@ -1013,12 +1114,22 @@ int AriaUiGetText(const char* key, char* buf, std::size_t bufLen) {
         CopyStringToBuf(cfg.network.hostAddress, buf, bufLen);
         return 1;
     }
+    if (std::strcmp(key, kKeyHdPackName) == 0) {
+        CopyStringToBuf(cfg.graphics.activeHdPackName, buf, bufLen);
+        return 1;
+    }
     return 0;
 }
 
 int AriaUiSetText(const char* key, const char* value) {
     if (!key || !value) return 0;
     auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+    if (std::strcmp(key, kKeyHdPackName) == 0) {
+        cfg.graphics.activeHdPackName = value;
+        SaveAndPushConfig();
+        aria::graphics::HdAssetPackManager::Get().ScanAndLoad();
+        return 1;
+    }
     if (std::strcmp(key, kKeyAudioMusicPack) == 0) {
         cfg.audio.replacementMusicPack = value;
         SaveAndPushConfig();

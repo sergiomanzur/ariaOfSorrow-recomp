@@ -88,6 +88,14 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
                 else if (key == "hdDialogueBox") m_config.graphics.hdDialogueBox = (val == "true" || val == "1");
                 else if (key == "hdUI") m_config.graphics.hdUI = (val == "true" || val == "1");
                 else if (key == "enableHdPack") m_config.graphics.enableHdPack = (val == "true" || val == "1");
+                else if (key == "activeHdPackName") m_config.graphics.activeHdPackName = val;
+                else if (key == "hdPacksDirectory") m_config.graphics.hdPacksDirectory = val;
+                else if (key == "hdPackSprites") m_config.graphics.hdPackSprites = (val == "true" || val == "1");
+                else if (key == "hdPackBackgrounds") m_config.graphics.hdPackBackgrounds = (val == "true" || val == "1");
+                else if (key == "hdPackUi") m_config.graphics.hdPackUi = (val == "true" || val == "1");
+                else if (key == "hdPackFonts") m_config.graphics.hdPackFonts = (val == "true" || val == "1");
+                else if (key == "hdPackLinearFilter") m_config.graphics.hdPackLinearFilter = (val == "true" || val == "1");
+                else if (key == "hdPackDumpLiveAssets") m_config.graphics.hdPackDumpLiveAssets = (val == "true" || val == "1");
             } else if (currentSection == "Audio") {
                 if (key == "mode") m_config.audio.mode = static_cast<AudioMode>(std::stoi(val));
                 else if (key == "masterVolume") m_config.audio.masterVolume = std::stof(val);
@@ -199,7 +207,15 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     file << "hdFonts = " << (m_config.graphics.hdFonts ? "true" : "false") << "\n";
     file << "hdDialogueBox = " << (m_config.graphics.hdDialogueBox ? "true" : "false") << "\n";
     file << "hdUI = " << (m_config.graphics.hdUI ? "true" : "false") << "\n";
-    file << "enableHdPack = " << (m_config.graphics.enableHdPack ? "true" : "false") << "\n\n";
+    file << "enableHdPack = " << (m_config.graphics.enableHdPack ? "true" : "false") << "\n";
+    file << "activeHdPackName = " << m_config.graphics.activeHdPackName << "\n";
+    file << "hdPacksDirectory = " << m_config.graphics.hdPacksDirectory << "\n";
+    file << "hdPackSprites = " << (m_config.graphics.hdPackSprites ? "true" : "false") << "\n";
+    file << "hdPackBackgrounds = " << (m_config.graphics.hdPackBackgrounds ? "true" : "false") << "\n";
+    file << "hdPackUi = " << (m_config.graphics.hdPackUi ? "true" : "false") << "\n";
+    file << "hdPackFonts = " << (m_config.graphics.hdPackFonts ? "true" : "false") << "\n";
+    file << "hdPackLinearFilter = " << (m_config.graphics.hdPackLinearFilter ? "true" : "false") << "\n";
+    file << "hdPackDumpLiveAssets = " << (m_config.graphics.hdPackDumpLiveAssets ? "true" : "false") << "\n\n";
 
     file << "[Audio]\n";
     file << "mode = " << static_cast<int>(m_config.audio.mode) << "\n";

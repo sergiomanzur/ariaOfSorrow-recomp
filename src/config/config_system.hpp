@@ -63,6 +63,13 @@ struct DisplayConfig {
 struct GraphicsConfig {
     bool enableHdPack = false;
     std::string activeHdPackName = "default_hd";
+    std::string hdPacksDirectory = "hd_packs";
+    bool hdPackSprites = true;
+    bool hdPackBackgrounds = true;
+    bool hdPackUi = true;
+    bool hdPackFonts = true;
+    bool hdPackLinearFilter = true;
+    bool hdPackDumpLiveAssets = false;
     bool hdBackgrounds = false;
     bool hdUI = true;
     bool hdPortraits = true;

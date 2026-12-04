@@ -57,6 +57,7 @@ add_library(aria_core STATIC
     src/gameplay/qol_system.cpp
     src/graphics/adaptive_widescreen.cpp
     src/graphics/frame_interpolation.cpp
+    src/graphics/hd_asset_pack.cpp
     src/graphics/hd_dialogue_parser.cpp
     src/graphics/combat_overlay.cpp
     src/net/soul_trade_net.cpp
@@ -142,6 +143,7 @@ if(GBARECOMP_RUNTIME_UI_ROOT AND
         src/graphics/display_filters.cpp
         src/graphics/hd_ui_system.cpp
         src/graphics/hd_background_system.cpp
+        src/graphics/hd_asset_renderer.cpp
         src/graphics/combat_overlay_imgui.cpp
     )
     # recomp_target_launcher_ui pins the target to C++17; main.cpp uses C++20
@@ -272,4 +274,8 @@ add_test(NAME SoulTradeNetTest COMMAND test_soul_trade_net)
 add_executable(test_p9_polish tests/test_p9_polish.cpp)
 target_link_libraries(test_p9_polish PRIVATE aria_core)
 add_test(NAME P9PolishTest COMMAND test_p9_polish)
+
+add_executable(test_hd_asset_pack tests/test_hd_asset_pack.cpp)
+target_link_libraries(test_hd_asset_pack PRIVATE aria_core)
+add_test(NAME HdAssetPackTest COMMAND test_hd_asset_pack)
 endif()

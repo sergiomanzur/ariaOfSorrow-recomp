@@ -15,6 +15,7 @@
 #include "gameplay/achievement_system.hpp"
 #include "gameplay/practice_randomizer.hpp"
 #include "graphics/frame_interpolation.hpp"
+#include "graphics/hd_asset_pack.hpp"
 #include "mods/mod_manager.hpp"
 #include "platform/accessibility_deck.hpp"
 
@@ -311,7 +312,12 @@ bool Diagnostics::WriteDiagnosticReport(const std::filesystem::path& outputPath,
         << " song=" << aud.currentSongId
         << " codec=" << (aud.activeTrackCodec.empty() ? "GBA" : aud.activeTrackCodec) << "\n"
         << "Mods (P6):       enabled=" << (mods.enabled ? "true" : "false")
-        << " active=" << mods.activeCount << "/" << mods.discoveredCount << "\n"
+        << " active=" << mods.activeCount << "/" << mods.discoveredCount << "\n";
+    const auto hd = aria::graphics::HdAssetPackManager::Get().GetSummary();
+    ofs << "HD Packs (P7):   enabled=" << (hd.enabled ? "true" : "false")
+        << " pack=" << (hd.activePackId.empty() ? "none" : hd.activePackId)
+        << " textures=" << hd.loadedTextureCount
+        << " totalQuads=" << hd.totalQuadsRendered << "\n"
         << "Achievements:    " << ach.unlockedCount << "/" << ach.totalCount
         << " (" << ach.unlockedPoints << "/" << ach.totalPoints << " pts)"
         << (ach.blockedByCheats ? " [PAUSED: CHEATS ON]" : "") << "\n";

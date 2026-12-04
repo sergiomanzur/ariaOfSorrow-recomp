@@ -217,6 +217,8 @@ def main() -> int:
         "Ewram::BG_INFO_BASE": "bgInfo",
         "Ewram::BG1_TILE_CACHE": "bg1TileCache",
         "Ewram::SHARED_BG_TILE_CACHE": "sharedBgTileCache",
+        "Ewram::OBJ_GFX": "objGfx",
+        "Ewram::SPRITE_SLOTS": "spriteSlots",
         "Ewram::OBJ_PALETTE": "objPalette",
         "Ewram::BG_PALETTE": "bgPalette",
         "Ewram::PALETTE_INVERT": "paletteInvert",
@@ -286,6 +288,9 @@ def main() -> int:
     # 4. Verify IWRAM symbols against linker.ld and imported_data_symbols.tsv
     ld_text = LINKER_LD.read_text(encoding="utf-8")
     iwram_ld_checks = {
+        "Iwram::OAM_BUFFER": "gOamBuffer",
+        "Iwram::OBJ_AFFINE": "gObjAffine",
+        "Iwram::OBJ_STATE": "gObjState",
         "Iwram::PLAYER_ATTACK_RECT": "gPlayerAttackRect",
         "Iwram::PLAYER_HURT_RECT": "gPlayerHurtRect",
         "Iwram::ENTITY_BOXES": "gEntityBoxes",

@@ -12,6 +12,7 @@
 #include "gameplay/achievement_system.hpp"
 #include "gameplay/practice_randomizer.hpp"
 #include "graphics/frame_interpolation.hpp"
+#include "graphics/hd_asset_pack.hpp"
 #include "mods/mod_manager.hpp"
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
@@ -91,6 +92,7 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
                 if (cfg.audio.mode == aria::config::AudioMode::Replacement) {
                     aria::audio::AudioSystem::Get().LoadMusicPack(cfg.audio.replacementMusicPack);
                 }
+                aria::graphics::HdAssetPackManager::Get().ScanAndLoad();
             }
 
             const auto modStatus = aria::mods::ModManager::Get().GetStatus();
@@ -533,6 +535,74 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
             if (ImGui::Button("Reset All Achievements")) {
                 achSys.ResetProgress(false);
             }
+            ImGui::EndTabItem();
+        }
+
+        // =====================================================================
+        // TAB 9: P7 MODULAR HD ASSET PACKS
+        // =====================================================================
+        if (ImGui::BeginTabItem("HD Packs (P7)")) {
+            auto& hdMgr = aria::graphics::HdAssetPackManager::Get();
+            const auto hdSum = hdMgr.GetSummary();
+
+            if (ImGui::Checkbox("Enable Modular HD Asset Pack Replacement", &cfg.graphics.enableHdPack)) {
+                changed = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Reload HD Packs")) {
+                hdMgr.ScanAndLoad();
+            }
+
+            if (!hdSum.availablePacks.empty()) {
+                const char* preview = hdSum.activePackId.empty()
+                    ? cfg.graphics.activeHdPackName.c_str()
+                    : hdSum.activePackId.c_str();
+                if (ImGui::BeginCombo("Active HD Pack", preview)) {
+                    for (const auto& pid : hdSum.availablePacks) {
+                        const bool selected = (pid == hdSum.activePackId);
+                        if (ImGui::Selectable(pid.c_str(), selected)) {
+                            cfg.graphics.activeHdPackName = pid;
+                            hdMgr.SelectPack(pid);
+                            changed = true;
+                        }
+                        if (selected) ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+            } else {
+                ImGui::TextDisabled("No modular pack.json found in '%s/' (or active P6 mods).",
+                                    cfg.graphics.hdPacksDirectory.c_str());
+                ImGui::TextWrapped("Run scripts/extract_rom_assets.py --rom <rom> --out <dir> --scaffold-pack default_hd to generate a hash DB & starter pack.");
+            }
+
+            ImGui::BeginDisabled(!cfg.graphics.enableHdPack);
+            if (ImGui::Checkbox("Replace Sprites (Atlas & Pivot Preservation)", &cfg.graphics.hdPackSprites)) { changed = true; }
+            if (ImGui::Checkbox("Replace Backgrounds & Room Layers", &cfg.graphics.hdPackBackgrounds)) { changed = true; }
+            if (ImGui::Checkbox("Replace UI & Character Portraits", &cfg.graphics.hdPackUi)) { changed = true; }
+            if (ImGui::Checkbox("Use Custom Pack Fonts & Glyph Scaling", &cfg.graphics.hdPackFonts)) { changed = true; }
+            if (ImGui::Checkbox("Smooth Linear Texture Filtering (OFF = Nearest)", &cfg.graphics.hdPackLinearFilter)) { changed = true; }
+            ImGui::EndDisabled();
+
+            ImGui::Separator();
+            if (ImGui::Checkbox("Dump Live OAM Assets to hd_dumps/ (Pack Authoring)", &cfg.graphics.hdPackDumpLiveAssets)) {
+                changed = true;
+            }
+
+            ImGui::Separator();
+            if (!hdSum.activePackName.empty()) {
+                ImGui::Text("Pack: %s v%s%s%s",
+                            hdSum.activePackName.c_str(),
+                            hdSum.activePackVersion.c_str(),
+                            hdSum.activePackAuthor.empty() ? "" : " by ",
+                            hdSum.activePackAuthor.c_str());
+            }
+            ImGui::Text("Rules: %zu sprites | %zu backgrounds | %zu UI | Font: %s",
+                        hdSum.spriteRuleCount, hdSum.backgroundRuleCount, hdSum.uiRuleCount,
+                        hdSum.hasCustomFont ? "Custom" : "Default");
+            ImGui::Text("Textures Cached: %zu  |  Active Quads: BG=%zu, Spr=%zu, UI=%zu  |  Dumped: %zu",
+                        hdSum.loadedTextureCount,
+                        hdSum.lastFrameBgQuads, hdSum.lastFrameSpriteQuads, hdSum.lastFrameUiQuads,
+                        hdSum.dumpedAssetCount);
             ImGui::EndTabItem();
         }
 

@@ -106,6 +106,19 @@ namespace cvaos_us {
         constexpr uint32_t SCREEN_SHAKE_OFS_X  = 0x0FEC0; // s8 screenShakeOffsetX
         constexpr uint32_t SCREEN_SHAKE_OFS_Y  = 0x0FEC1; // s8 screenShakeOffsetY
 
+        // Object graphics cache & sprite slots (ewram.h:1388-1467, 1667-1677)
+        constexpr uint32_t OBJ_GFX             = 0x0FEC4; // struct ObjGfxEntry objGfx[0x10] (size 0x14 each)
+        constexpr size_t   OBJ_GFX_COUNT       = 0x10;
+        constexpr size_t   OBJ_GFX_SIZE        = 0x14;
+        constexpr uint32_t OBJ_GFX_TILE_SLOT   = 0x04;    // s32 tileSlot
+        constexpr uint32_t OBJ_GFX_SOURCE_PTR  = 0x10;    // void* source (ROM resource key)
+        constexpr uint32_t SPRITE_SLOTS        = 0x10170; // struct SpriteSlot spriteSlots[0xF0] (size 0x10 each)
+        constexpr size_t   SPRITE_SLOT_COUNT   = 0xF0;
+        constexpr size_t   SPRITE_SLOT_SIZE    = 0x10;
+        constexpr uint32_t SPRITE_SLOT_GFX     = 0x04;    // s32 gfxEntry
+        constexpr uint32_t SPRITE_SLOT_TILE    = 0x08;    // s32 tileSlot
+        constexpr uint32_t SPRITE_SLOT_SHEET   = 0x0C;    // struct SpriteSheet* sheet (ROM pointer)
+
         // Palette buffers & invert effect (ewram.h:1561-1586, 1714-1725)
         constexpr uint32_t OBJ_PALETTE         = 0x11DDC; // struct PaletteBuffer objPalette (size 0x840)
         constexpr uint32_t BG_PALETTE          = 0x1261C; // struct PaletteBuffer bgPalette  (size 0x840)
@@ -171,6 +184,13 @@ namespace cvaos_us {
     // IWRAM Layout (third_party/cvaos/linker.ld + include/structs/main.h)
     // =========================================================================
     namespace Iwram {
+        // Sprite / OAM affine & layer state (linker.ld:20-25, include/structs/render_slots.h)
+        constexpr uint32_t OAM_BUFFER          = 0x00C58; // struct OamShadow gOamBuffer[0x100] (8 bytes each)
+        constexpr uint32_t OBJ_AFFINE          = 0x01458; // struct ObjAffine gObjAffine[0x20] (0x28 bytes each)
+        constexpr size_t   OBJ_AFFINE_COUNT    = 0x20;
+        constexpr size_t   OBJ_AFFINE_SIZE     = 0x28;
+        constexpr uint32_t OBJ_STATE           = 0x019D8; // struct ObjState gObjState
+
         // Hitbox / hurtbox tables (linker.ld:26-28, include/structs/entity_boxes.h)
         constexpr uint32_t PLAYER_ATTACK_RECT  = 0x01A48; // struct Rect16 gPlayerAttackRect (8 bytes)
         constexpr uint32_t PLAYER_HURT_RECT    = 0x01A50; // struct Rect16 gPlayerHurtRect (8 bytes)
@@ -323,8 +343,12 @@ namespace cvaos_us {
         static constexpr uint32_t POS_Y_INT      = 0x46; // 0x52A: s16 integer Y
         static constexpr uint32_t VEL_X          = 0x48; // 0x52C: 16.16 velocity X
         static constexpr uint32_t VEL_Y          = 0x4C; // 0x530: 16.16 velocity Y
-        static constexpr uint32_t RENDER_FLAGS_0 = 0x58; // 0x53C: bit 5 hidden, bit 6 flipX, bit 7 flipY
-        static constexpr uint32_t RENDER_FLAGS_1 = 0x59; // 0x53D: bit 3 = deleteRequested
+        static constexpr uint32_t RENDER_FLAGS_0 = 0x58; // 0x53C: bits 0..4 affineIdx, bit 5 hidden, bit 6 flipX, bit 7 flipY
+        static constexpr uint32_t RENDER_FLAGS_1 = 0x59; // 0x53D: bit 3 deleteRequested, bit 4 affine, bit 5 doubleSize
+        static constexpr uint32_t RENDER_FLAGS_2 = 0x5A; // 0x53E: bit 0 mosaic, bits 1..2 objMode, bits 3..6 palette
+        static constexpr uint32_t SPRITE_LAYER   = 0x5C; // 0x540: u8 spriteLayer (0..31)
+        static constexpr uint32_t SPRITE_SLOT    = 0x64; // 0x548: u8 spriteSlot (0xFF = none)
+        static constexpr uint32_t ANIM_FRAME     = 0x65; // 0x549: u8 animFrame
         static constexpr uint32_t HIT_TYPE       = 0x70; // 0x554: u8  hit.type
         static constexpr uint32_t HIT_NO_CONTACT = 0x71; // 0x555: u8  hit.noContactDamage (nonzero = attack box only)
         static constexpr uint32_t HIT_FLAGS      = 0x72; // 0x556: bit 0 active, bit 1 no attack, bit 2 no damage
