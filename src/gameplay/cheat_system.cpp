@@ -1,4 +1,5 @@
 #include "gameplay/cheat_system.hpp"
+#include <algorithm>
 #include <cstring>
 #include <iostream>
 
@@ -40,7 +41,20 @@ void CheatSystem::SetEnemyTable(const uint8_t* table, size_t size) {
 }
 
 void CheatSystem::ApplyFrameCheats(uint8_t* ewram, size_t ewramSize, uint8_t* /*iwram*/, size_t /*iwramSize*/) {
-    if (!m_config.enableCheats || !ewram || ewramSize < 0x40000) {
+    if (!ewram || ewramSize < 0x40000) {
+        return;
+    }
+
+    // If Freeze Enemies was previously active and is now disabled, cleanly
+    // release the game's Chronomage timeStopTimer immediately.
+    if (!m_config.enableCheats || !m_config.freezeEnemies) {
+        if (m_didFreezeEnemies) {
+            WriteLe<int16_t>(ewram + Ewram::TIME_STOP_TIMER, 0);
+            m_didFreezeEnemies = false;
+        }
+    }
+
+    if (!m_config.enableCheats) {
         return;
     }
 
@@ -125,6 +139,49 @@ void CheatSystem::ApplyFrameCheats(uint8_t* ewram, size_t ewramSize, uint8_t* /*
 
             WriteLe<uint16_t>(entity + EntityOffsets::HP, static_cast<uint16_t>(1));
         }
+    }
+
+    const uint8_t gameMode = ewram[Ewram::GAME_MODE];
+    const uint8_t subMode = ewram[Ewram::SUB_MODE];
+    const bool inActivePlay = (gameMode == static_cast<uint8_t>(TopGameMode::InGame) &&
+                               subMode == static_cast<uint8_t>(InGameSubMode::Playing));
+
+    // Freeze Enemies: uses Aria of Sorrow's native Chronomage timeStopTimer
+    // (ewram.h:1199, enemy_common.c:275/295) to freeze all enemies & projectiles
+    // cleanly without corrupting entity update pointers.
+    if (m_config.freezeEnemies && inActivePlay) {
+        WriteLe<int16_t>(ewram + Ewram::TIME_STOP_TIMER, static_cast<int16_t>(60));
+        m_didFreezeEnemies = true;
+    }
+
+    // Noclip (Free-Fly): glides player entity (slot 0) along held D-pad input
+    // while zeroing velocity/gravity and clamping safely within room bounds.
+    if (m_config.noclip && inActivePlay) {
+        uint8_t* playerEnt = ewram + Ewram::ENTITY_ARRAY;
+        const uint16_t held = ReadLe<uint16_t>(ewram + Ewram::INPUT_HELD);
+        int32_t px = ReadLe<int32_t>(playerEnt + EntityOffsets::POS_X);
+        int32_t py = ReadLe<int32_t>(playerEnt + EntityOffsets::POS_Y);
+        constexpr int32_t kFlyStep = 3 << 16; // 3.0 pixels per frame
+        if (held & 0x0010u) px += kFlyStep; // Right
+        if (held & 0x0020u) px -= kFlyStep; // Left
+        if (held & 0x0040u) py -= kFlyStep; // Up
+        if (held & 0x0080u) py += kFlyStep; // Down
+
+        uint16_t maxW = ReadLe<uint16_t>(ewram + Ewram::BG1_INFO + 0x16);
+        uint16_t maxH = ReadLe<uint16_t>(ewram + Ewram::BG1_INFO + 0x18);
+        if (maxW < 240) maxW = 240;
+        if (maxH < 160) maxH = 160;
+        const int32_t minX = 8 << 16;
+        const int32_t minY = 16 << 16;
+        const int32_t limX = static_cast<int32_t>(maxW - 8) << 16;
+        const int32_t limY = static_cast<int32_t>(maxH - 8) << 16;
+        px = std::clamp(px, minX, limX);
+        py = std::clamp(py, minY, limY);
+
+        WriteLe<int32_t>(playerEnt + EntityOffsets::POS_X, px);
+        WriteLe<int32_t>(playerEnt + EntityOffsets::POS_Y, py);
+        WriteLe<int32_t>(playerEnt + EntityOffsets::VEL_X, 0);
+        WriteLe<int32_t>(playerEnt + EntityOffsets::VEL_Y, 0);
     }
 }
 

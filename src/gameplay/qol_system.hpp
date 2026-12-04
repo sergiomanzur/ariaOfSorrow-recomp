@@ -1,10 +1,14 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "config/config_system.hpp"
@@ -73,6 +77,39 @@ struct MiniMapCell {
     bool isWarpRoom = false;
 };
 
+struct GuestSramAccess {
+    std::function<uint8_t(uint32_t sramOff)> read8;
+    std::function<void(uint32_t sramOff, uint8_t value)> write8;
+};
+
+struct RetryCheckpoint {
+    bool valid = false;
+    uint8_t area = 0;
+    uint8_t room = 0;
+    uint32_t roomDefAddr = 0;
+    uint16_t camX = 0;
+    uint16_t camY = 0;
+    int16_t playerX = 0;
+    int16_t playerY = 0;
+};
+
+struct QolTelemetry {
+    bool hasRoomCheckpoint = false;
+    bool hasBossCheckpoint = false;
+    uint8_t lastRoomArea = 0;
+    uint8_t lastRoomId = 0;
+    uint8_t lastBossArea = 0;
+    uint8_t lastBossRoom = 0;
+    uint64_t deathRetries = 0;
+    uint64_t bossRetries = 0;
+    uint64_t manualSaves = 0;
+    uint64_t autoSaves = 0;
+    uint64_t introFramesSkipped = 0;
+    uint64_t cutscenesSkipped = 0;
+    size_t seenCutscenesCount = 0;
+    std::string lastSaveStatus;
+};
+
 class QolSystem {
 public:
     static QolSystem& Get();
@@ -87,8 +124,11 @@ public:
     void SetRomData(const uint8_t* romData, size_t romSize);
 
     // Applied every game frame at VBlank. Optional bldY points to guest
-    // gDisplayRegisters.bldY (IWRAM 0x03002CAC) for fast room fade transitions.
-    void Update(uint8_t* ewram, size_t ewramSize, uint16_t* displayBldY = nullptr);
+    // gDisplayRegisters.bldY (IWRAM 0x03002CAC) for fast room fade transitions;
+    // optional sram enables native SRAM Save Anywhere & Auto-Save on Room Change.
+    void Update(uint8_t* ewram, size_t ewramSize,
+                uint16_t* displayBldY = nullptr,
+                const GuestSramAccess* sram = nullptr);
 
     // =========================================================================
     // 1. Quick Soul / Weapon Loadout Presets ("Dawn of Sorrow" Fix)
@@ -129,9 +169,29 @@ public:
     void ProcessDoorTransitions(uint8_t* ewram, size_t ewramSize, uint16_t* displayBldY = nullptr);
 
     // =========================================================================
-    // 5. Fast Text & Cutscene Fast-Forward
+    // 5. Fast Text, Intro Skip & Seen Cutscene Skip
     // =========================================================================
     void ProcessFastText(uint8_t* ewram, size_t ewramSize);
+    void ProcessIntroSkip(uint8_t* ewram, size_t ewramSize, uint16_t* displayBldY = nullptr);
+    void ProcessSeenCutsceneSkip(uint8_t* ewram, size_t ewramSize);
+    void SetSeenCutscenesPath(const std::filesystem::path& path);
+    bool LoadSeenCutscenes();
+    bool SaveSeenCutscenes() const;
+
+    // =========================================================================
+    // 6. Death / Boss Quick Retry & Native SRAM Save Anywhere / Auto-Save
+    // =========================================================================
+    void ProcessCheckpointsAndRetry(uint8_t* ewram, size_t ewramSize,
+                                    const GuestSramAccess* sram = nullptr);
+    bool TriggerQuickRetry(uint8_t* ewram, size_t ewramSize, bool preferBoss);
+    void RequestQuickRetry(bool preferBoss = true);
+    bool PerformSaveAnywhere(uint8_t* ewram, size_t ewramSize,
+                             const GuestSramAccess& sram,
+                             std::string* statusOut = nullptr);
+    void RequestSaveAnywhere();
+    void PushNotification(const std::string& msg, int durationFrames = 120);
+    QolTelemetry GetTelemetry() const;
+    void ResetSessionTracking();
 
     // Getters for feature queries
     bool IsFastTextEnabled() const { return m_config.fastText; }
@@ -147,6 +207,8 @@ private:
     ~QolSystem() = default;
 
     std::string DecodeRomTextEntry(uint16_t textId, uint32_t language) const;
+    static bool CaptureCheckpoint(const uint8_t* ewram, size_t ewramSize, RetryCheckpoint& out);
+    static bool ApplyRoomJumpCheckpoint(uint8_t* ewram, size_t ewramSize, const RetryCheckpoint& cp);
 
     aria::config::GameplayConfig m_config;
 
@@ -165,6 +227,32 @@ private:
 
     // Soul Pity System (enemyId -> dry kills)
     std::unordered_map<uint16_t, uint32_t> m_enemyKillCounts;
+
+    // Death / Boss Quick Retry & Native SRAM Auto-Save tracking
+    RetryCheckpoint m_lastRoomCheckpoint;
+    RetryCheckpoint m_lastBossCheckpoint;
+    uint8_t m_trackedArea = 0xFF;
+    uint8_t m_trackedRoom = 0xFF;
+    bool m_wasInBossFight = false;
+    bool m_retryCooldownActive = false;
+    std::atomic<bool> m_pendingManualSave{false};
+    std::atomic<bool> m_pendingManualRetry{false};
+    std::atomic<bool> m_pendingManualRetryPreferBoss{true};
+
+    // Seen cutscenes tracking (ROM conversationText pointers)
+    std::filesystem::path m_seenCutscenesPath;
+    std::unordered_set<uint32_t> m_seenCutscenePtrs;
+    uint32_t m_activeUnseenCutscenePtr = 0;
+    uint32_t m_lastSkippedCutscenePtr = 0;
+
+    // Telemetry
+    uint64_t m_deathRetries = 0;
+    uint64_t m_bossRetries = 0;
+    uint64_t m_manualSaves = 0;
+    uint64_t m_autoSaves = 0;
+    uint64_t m_introFramesSkipped = 0;
+    uint64_t m_cutscenesSkipped = 0;
+    std::string m_lastSaveStatus;
 };
 
 } // namespace aria::gameplay

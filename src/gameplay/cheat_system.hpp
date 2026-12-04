@@ -32,6 +32,8 @@ public:
     void ToggleOneHitKill(bool enable)     { m_config.oneHitKill = enable; }
     void SetExpMultiplier(float mult)      { m_config.expMultiplier = mult; }
     void ToggleGuaranteedSouls(bool enable){ m_config.guaranteedSouls = enable; }
+    void ToggleFreezeEnemies(bool enable)  { m_config.freezeEnemies = enable; }
+    void ToggleNoclip(bool enable)         { m_config.noclip = enable; }
 
     // One-shot progression grants (all souls / all equipment / full map) are
     // not here: they live in gameplay/grant_system.hpp. A cheat in this class
@@ -44,6 +46,7 @@ private:
 
     aria::config::CheatsConfig m_config;
     std::vector<uint8_t> m_enemyTable;
+    bool m_didFreezeEnemies = false;
 };
 
 } // namespace aria::gameplay

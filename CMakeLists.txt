@@ -63,6 +63,7 @@ add_library(aria_core STATIC
     src/net/soul_trade_net.cpp
     src/platform/accessibility_deck.cpp
     src/platform/diagnostics.cpp
+    src/state/save_state_browser.cpp
 )
 if(WIN32)
     target_link_libraries(aria_core PUBLIC ws2_32)
@@ -140,6 +141,7 @@ if(GBARECOMP_RUNTIME_UI_ROOT AND
     target_sources(${GAME_TARGET} PRIVATE
         src/ui/settings_rows.cpp
         src/ui/feature_overlay.cpp
+        src/ui/save_state_browser_ui.cpp
         src/graphics/display_filters.cpp
         src/graphics/hd_ui_system.cpp
         src/graphics/hd_background_system.cpp
@@ -278,4 +280,8 @@ add_test(NAME P9PolishTest COMMAND test_p9_polish)
 add_executable(test_hd_asset_pack tests/test_hd_asset_pack.cpp)
 target_link_libraries(test_hd_asset_pack PRIVATE aria_core)
 add_test(NAME HdAssetPackTest COMMAND test_hd_asset_pack)
+
+add_executable(test_save_browser_qol tests/test_save_browser_qol.cpp)
+target_link_libraries(test_save_browser_qol PRIVATE aria_core)
+add_test(NAME SaveBrowserQolTest COMMAND test_save_browser_qol)
 endif()

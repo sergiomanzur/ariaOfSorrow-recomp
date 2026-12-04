@@ -11,12 +11,14 @@
 #include "config/config_system.hpp"
 #include "gameplay/achievement_system.hpp"
 #include "gameplay/practice_randomizer.hpp"
+#include "gameplay/qol_system.hpp"
 #include "graphics/frame_interpolation.hpp"
 #include "graphics/hd_asset_pack.hpp"
 #include "mods/mod_manager.hpp"
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
 #include "platform/diagnostics.hpp"
+#include "ui/save_state_browser_ui.hpp"
 #include "ui/settings_rows.hpp"
 
 namespace aria::ui {
@@ -603,6 +605,74 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
                         hdSum.loadedTextureCount,
                         hdSum.lastFrameBgQuads, hdSum.lastFrameSpriteQuads, hdSum.lastFrameUiQuads,
                         hdSum.dumpedAssetCount);
+            ImGui::EndTabItem();
+        }
+
+        // =====================================================================
+        // TAB 10: VISUAL SAVE-STATE BROWSER (THUMBNAILS & METADATA)
+        // =====================================================================
+        if (ImGui::BeginTabItem("Save States")) {
+            if (ImGui::Checkbox("Pop-out Standalone Browser [F12]", &cfg.saveStates.showSaveStateBrowser)) {
+                changed = true;
+            }
+            ImGui::Separator();
+            RenderSaveStateBrowserContents(ewram, ewramSize, changed);
+            ImGui::EndTabItem();
+        }
+
+        // =====================================================================
+        // TAB 11: QOL RETRY, SAVE ANYWHERE, INTRO/CUTSCENE SKIP & EXTRA CHEATS
+        // =====================================================================
+        if (ImGui::BeginTabItem("QoL & Retry")) {
+            auto& qolSys = aria::gameplay::QolSystem::Get();
+            const auto tel = qolSys.GetTelemetry();
+
+            ImGui::TextUnformatted("Retry & Checkpoints:");
+            if (ImGui::Checkbox("Death Quick Retry (Respawn at Room Entrance)", &cfg.gameplay.deathQuickRetry)) { changed = true; }
+            if (ImGui::Checkbox("Boss Quick Retry (Instant Boss Arena Restart)", &cfg.gameplay.bossQuickRetry)) { changed = true; }
+            if (ImGui::Button("Retry Boss / Room Checkpoint Now")) {
+                qolSys.RequestQuickRetry(true);
+            }
+            ImGui::TextDisabled("Room Checkpoint: %s (Area %u, Rm %u)  |  Boss Checkpoint: %s (Area %u, Rm %u)",
+                                tel.hasRoomCheckpoint ? "Ready" : "None",
+                                static_cast<unsigned>(tel.lastRoomArea), static_cast<unsigned>(tel.lastRoomId),
+                                tel.hasBossCheckpoint ? "Ready" : "None",
+                                static_cast<unsigned>(tel.lastBossArea), static_cast<unsigned>(tel.lastBossRoom));
+            ImGui::TextDisabled("Session Retries: %llu death | %llu boss",
+                                static_cast<unsigned long long>(tel.deathRetries),
+                                static_cast<unsigned long long>(tel.bossRetries));
+
+            ImGui::Separator();
+            ImGui::TextUnformatted("Native Retail SRAM Saving:");
+            if (ImGui::Checkbox("Auto-Save to SRAM on Room Change", &cfg.gameplay.autoSaveOnRoomChange)) { changed = true; }
+            if (ImGui::Checkbox("Allow Save Anywhere [Ctrl+S]", &cfg.gameplay.allowSaveAnywhere)) { changed = true; }
+            ImGui::BeginDisabled(!cfg.gameplay.allowSaveAnywhere);
+            if (ImGui::Button("Save Native SRAM Anywhere Now [Ctrl+S]")) {
+                qolSys.RequestSaveAnywhere();
+            }
+            ImGui::EndDisabled();
+            if (!tel.lastSaveStatus.empty()) {
+                ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f), "Last SRAM Save: %s (Manual: %llu | Auto: %llu)",
+                                   tel.lastSaveStatus.c_str(),
+                                   static_cast<unsigned long long>(tel.manualSaves),
+                                   static_cast<unsigned long long>(tel.autoSaves));
+            }
+
+            ImGui::Separator();
+            ImGui::TextUnformatted("Pacing & Cutscenes:");
+            if (ImGui::Checkbox("Skip Boot Logos & Opening Intro", &cfg.gameplay.skipIntro)) { changed = true; }
+            if (ImGui::Checkbox("Skip Seen Cutscenes Automatically", &cfg.gameplay.skipSeenCutscenes)) { changed = true; }
+            ImGui::TextDisabled("Seen Cutscenes Recorded: %zu  |  Auto-Skipped: %llu",
+                                tel.seenCutscenesCount,
+                                static_cast<unsigned long long>(tel.cutscenesSkipped));
+
+            ImGui::Separator();
+            ImGui::TextUnformatted("Extra Cheats (pauses Achievements when active):");
+            if (ImGui::Checkbox("Master Cheats Gate", &cfg.cheats.enableCheats)) { changed = true; }
+            ImGui::BeginDisabled(!cfg.cheats.enableCheats);
+            if (ImGui::Checkbox("Freeze Enemies (Chronomage Time Stop)", &cfg.cheats.freezeEnemies)) { changed = true; }
+            if (ImGui::Checkbox("Noclip (D-Pad Free-Fly)", &cfg.cheats.noclip)) { changed = true; }
+            ImGui::EndDisabled();
             ImGui::EndTabItem();
         }
 

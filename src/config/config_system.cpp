@@ -122,12 +122,26 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
                 else if (key == "cutsceneFastForward") m_config.gameplay.cutsceneFastForward = (val == "true" || val == "1");
                 else if (key == "skipIntro") m_config.gameplay.skipIntro = (val == "true" || val == "1");
                 else if (key == "skipSeenCutscenes") m_config.gameplay.skipSeenCutscenes = (val == "true" || val == "1");
+                else if (key == "deathQuickRetry") m_config.gameplay.deathQuickRetry = (val == "true" || val == "1");
+                else if (key == "bossQuickRetry") m_config.gameplay.bossQuickRetry = (val == "true" || val == "1");
+                else if (key == "autoSaveOnRoomChange") m_config.gameplay.autoSaveOnRoomChange = (val == "true" || val == "1");
+                else if (key == "allowSaveAnywhere") m_config.gameplay.allowSaveAnywhere = (val == "true" || val == "1");
             } else if (currentSection == "Cheats") {
                 if (key == "enableCheats") m_config.cheats.enableCheats = (val == "true" || val == "1");
                 else if (key == "infiniteHP") m_config.cheats.infiniteHP = (val == "true" || val == "1");
                 else if (key == "infiniteMP") m_config.cheats.infiniteMP = (val == "true" || val == "1");
+                else if (key == "invincibility") m_config.cheats.invincibility = (val == "true" || val == "1");
+                else if (key == "oneHitKill") m_config.cheats.oneHitKill = (val == "true" || val == "1");
+                else if (key == "guaranteedSouls") m_config.cheats.guaranteedSouls = (val == "true" || val == "1");
+                else if (key == "freezeEnemies") m_config.cheats.freezeEnemies = (val == "true" || val == "1");
+                else if (key == "noclip") m_config.cheats.noclip = (val == "true" || val == "1");
                 else if (key == "expMultiplier") m_config.cheats.expMultiplier = std::stof(val);
                 else if (key == "targetLevel") m_config.cheats.targetLevel = std::stoi(val);
+            } else if (currentSection == "SaveStates") {
+                if (key == "currentSlot") m_config.saveStates.currentSlot = std::clamp(std::stoi(val), 0, 9);
+                else if (key == "generateThumbnails") m_config.saveStates.generateThumbnails = (val == "true" || val == "1");
+                else if (key == "autoSaveOnExit") m_config.saveStates.autoSaveOnExit = (val == "true" || val == "1");
+                else if (key == "showSaveStateBrowser") m_config.saveStates.showSaveStateBrowser = (val == "true" || val == "1");
             } else if (currentSection == "Rewind") {
                 if (key == "enableRewind") m_config.rewind.enableRewind = (val == "true" || val == "1");
                 else if (key == "bufferDurationSeconds") m_config.rewind.bufferDurationSeconds = std::stoi(val);
@@ -243,14 +257,29 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     file << "fastText = " << (m_config.gameplay.fastText ? "true" : "false") << "\n";
     file << "cutsceneFastForward = " << (m_config.gameplay.cutsceneFastForward ? "true" : "false") << "\n";
     file << "skipIntro = " << (m_config.gameplay.skipIntro ? "true" : "false") << "\n";
-    file << "skipSeenCutscenes = " << (m_config.gameplay.skipSeenCutscenes ? "true" : "false") << "\n\n";
+    file << "skipSeenCutscenes = " << (m_config.gameplay.skipSeenCutscenes ? "true" : "false") << "\n";
+    file << "deathQuickRetry = " << (m_config.gameplay.deathQuickRetry ? "true" : "false") << "\n";
+    file << "bossQuickRetry = " << (m_config.gameplay.bossQuickRetry ? "true" : "false") << "\n";
+    file << "autoSaveOnRoomChange = " << (m_config.gameplay.autoSaveOnRoomChange ? "true" : "false") << "\n";
+    file << "allowSaveAnywhere = " << (m_config.gameplay.allowSaveAnywhere ? "true" : "false") << "\n\n";
 
     file << "[Cheats]\n";
     file << "enableCheats = " << (m_config.cheats.enableCheats ? "true" : "false") << "\n";
     file << "infiniteHP = " << (m_config.cheats.infiniteHP ? "true" : "false") << "\n";
     file << "infiniteMP = " << (m_config.cheats.infiniteMP ? "true" : "false") << "\n";
+    file << "invincibility = " << (m_config.cheats.invincibility ? "true" : "false") << "\n";
+    file << "oneHitKill = " << (m_config.cheats.oneHitKill ? "true" : "false") << "\n";
+    file << "guaranteedSouls = " << (m_config.cheats.guaranteedSouls ? "true" : "false") << "\n";
+    file << "freezeEnemies = " << (m_config.cheats.freezeEnemies ? "true" : "false") << "\n";
+    file << "noclip = " << (m_config.cheats.noclip ? "true" : "false") << "\n";
     file << "expMultiplier = " << m_config.cheats.expMultiplier << "\n";
     file << "targetLevel = " << m_config.cheats.targetLevel << "\n\n";
+
+    file << "[SaveStates]\n";
+    file << "currentSlot = " << m_config.saveStates.currentSlot << "\n";
+    file << "generateThumbnails = " << (m_config.saveStates.generateThumbnails ? "true" : "false") << "\n";
+    file << "autoSaveOnExit = " << (m_config.saveStates.autoSaveOnExit ? "true" : "false") << "\n";
+    file << "showSaveStateBrowser = " << (m_config.saveStates.showSaveStateBrowser ? "true" : "false") << "\n\n";
 
     file << "[Rewind]\n";
     file << "enableRewind = " << (m_config.rewind.enableRewind ? "true" : "false") << "\n";

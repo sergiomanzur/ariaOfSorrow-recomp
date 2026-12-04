@@ -21,6 +21,7 @@
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
 #include "platform/diagnostics.hpp"
+#include "state/save_state_browser.hpp"
 #include "symbols/cvaos_symbols.hpp"
 #include "ui/settings_rows.hpp"
 #include "runtime.h"
@@ -36,6 +37,7 @@
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "imgui.h"
 #include "ui/feature_overlay.hpp"
+#include "ui/save_state_browser_ui.hpp"
 #endif
 #endif
 
@@ -82,6 +84,7 @@ void AriaFramebufferPostProcess(std::uint8_t* rgb, int width, int height) {
         aria::graphics::HdBackgroundSystem::Get().CompositeToFramebuffer(
             rgb, width, height, g_activeEwram, g_activeEwramSize, g_currentFrameCount);
     }
+    aria::state::SaveStateBrowser::Get().CaptureLiveFramebuffer(rgb, width, height);
     aria::platform::AccessibilityAndDeck::Get().ApplyFramebufferHighContrast(rgb, width, height);
 }
 
@@ -317,7 +320,15 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
     uint16_t bldCnt = bus_read_u16(aria::symbols::IWRAM_BASE + Iwram::DISPLAY_BLDCNT);
     uint16_t bldY = bus_read_u16(ADDR_DISPLAY_BLDY);
     const uint16_t origBldY = bldY;
-    qol.Update(ewram, ewramSize, &bldY);
+    aria::gameplay::GuestSramAccess sramAcc;
+    sramAcc.read8 = [](uint32_t off) -> uint8_t {
+        return bus_read_u8(aria::symbols::SRAM_BASE + off);
+    };
+    sramAcc.write8 = [](uint32_t off, uint8_t val) {
+        bus_write_u8(aria::symbols::SRAM_BASE + off, val);
+    };
+    qol.Update(ewram, ewramSize, &bldY, &sramAcc);
+    aria::state::SaveStateBrowser::Get().PollForNewSaves(ewram, ewramSize);
 
     // P9 Accessibility (Reduce Screen Shake, Reduce Flashing, Hold-to-Turbo)
     aria::platform::AccessibilityAndDeck::Get().ApplyFrameAccessibility(
@@ -480,6 +491,24 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
             aria::ui::SaveAndPushConfig();
         }
         s_prevF11Key = f11Key;
+
+        static bool s_prevF12Key = false;
+        bool f12Key = (ks[SDL_SCANCODE_F12] != 0);
+        if (f12Key && !s_prevF12Key) {
+            auto& scfg = aria::config::ConfigSystem::Get().GetConfig().saveStates;
+            scfg.showSaveStateBrowser = !scfg.showSaveStateBrowser;
+            aria::ui::SaveAndPushConfig();
+        }
+        s_prevF12Key = f12Key;
+
+        static bool s_prevCtrlS = false;
+        const bool ctrlHeld = (ks[SDL_SCANCODE_LCTRL] != 0 || ks[SDL_SCANCODE_RCTRL] != 0);
+        const bool ctrlS = ctrlHeld && (ks[SDL_SCANCODE_S] != 0);
+        if (ctrlS && !s_prevCtrlS &&
+            aria::config::ConfigSystem::Get().GetConfig().gameplay.allowSaveAnywhere) {
+            qol.RequestSaveAnywhere();
+        }
+        s_prevCtrlS = ctrlS;
     }
 
     // Check Controller Triggers (L2 / LT)
@@ -697,9 +726,10 @@ void AriaImGuiOverlayRender() {
             cfg.graphics.hdFonts, cfg.graphics.hdDialogueBox);
     }
 
-    // 5. Interactive Quick Feature Overlay [F10], Performance Profiler [F11], and Achievement Toasts
+    // 5. Interactive Quick Feature Overlay [F10], Performance Profiler [F11], Visual Save-State Browser [F12], and Achievement Toasts
     aria::ui::RenderPerfProfilerHud();
     aria::ui::RenderAchievementToastHud();
+    aria::ui::RenderStandaloneSaveStateBrowserWindow(g_activeEwram, g_activeEwramSize);
     aria::ui::RenderFeatureOverlayMenu(g_activeEwram, g_activeEwramSize);
 }
 #endif
@@ -1252,6 +1282,52 @@ bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
         return true;
     }
 
+    if (contains("\"qol_retry_status\"")) {
+        auto& qol = aria::gameplay::QolSystem::Get();
+        const auto t = qol.GetTelemetry();
+        char buf[384];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"has_room_cp\":%s,\"room_cp_area\":%u,\"room_cp_room\":%u,"
+            "\"has_boss_cp\":%s,\"death_retries\":%llu,\"boss_retries\":%llu,"
+            "\"manual_saves\":%llu,\"auto_saves\":%llu,\"seen_cutscenes\":%zu,\"skipped_cutscenes\":%llu}",
+            t.hasRoomCheckpoint ? "true" : "false",
+            static_cast<unsigned>(t.lastRoomArea), static_cast<unsigned>(t.lastRoomId),
+            t.hasBossCheckpoint ? "true" : "false",
+            static_cast<unsigned long long>(t.deathRetries),
+            static_cast<unsigned long long>(t.bossRetries),
+            static_cast<unsigned long long>(t.manualSaves),
+            static_cast<unsigned long long>(t.autoSaves),
+            t.seenCutscenesCount,
+            static_cast<unsigned long long>(t.cutscenesSkipped));
+        out = buf;
+        return true;
+    }
+
+    if (contains("\"save_anywhere_now\"")) {
+        auto& gCfg = aria::config::ConfigSystem::Get().GetConfig().gameplay;
+        gCfg.allowSaveAnywhere = true;
+        aria::gameplay::QolSystem::Get().SetConfig(gCfg);
+        aria::gameplay::QolSystem::Get().RequestSaveAnywhere();
+        out = "{\"ok\":true,\"queued\":true}";
+        return true;
+    }
+
+    if (contains("\"save_browser_status\"")) {
+        const auto slots = aria::state::SaveStateBrowser::Get().GetAllSlots();
+        size_t occupied = 0, withMeta = 0, withThumbs = 0;
+        for (const auto& s : slots) {
+            if (s.exists) ++occupied;
+            if (s.hasMetadata) ++withMeta;
+            if (s.hasThumbnail) ++withThumbs;
+        }
+        char buf[192];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"total_slots\":%zu,\"occupied\":%zu,\"with_meta\":%zu,\"with_thumbs\":%zu}",
+            slots.size(), occupied, withMeta, withThumbs);
+        out = buf;
+        return true;
+    }
+
     return false;
 }
 } // namespace
@@ -1626,6 +1702,14 @@ int main(int argc, char* argv[]) {
         if (fullCfg.developer.enableCrashDumps) {
             diag.InstallCrashHandlers(exeDir / "aria_crash.log");
         }
+
+        // Initialize Visual Save-State Browser & Seen Cutscenes persistence
+        auto& browser = aria::state::SaveStateBrowser::Get();
+        browser.SetGenerateThumbnails(fullCfg.saveStates.generateThumbnails);
+        browser.SetRomPath(romPath);
+        auto& qolSys = aria::gameplay::QolSystem::Get();
+        qolSys.SetSeenCutscenesPath(exeDir / "aria_seen_cutscenes.txt");
+        qolSys.LoadSeenCutscenes();
     }
 
     g_ws_tilemap_provider = &AriaTilemapProviderCallback;
@@ -1692,6 +1776,7 @@ int main(int argc, char* argv[]) {
 
     const int exitCode = gbarecomp::run_game(static_cast<int>(cArgs.size()), cArgs.data(), opts);
 #if defined(GBARECOMP_RUNTIME_UI)
+    aria::ui::ShutdownSaveStateBrowserUi();
     aria::graphics::HdAssetRenderer::Get().ClearCache();
 #endif
     aria::platform::Diagnostics::Get().UninstallCrashHandlers();

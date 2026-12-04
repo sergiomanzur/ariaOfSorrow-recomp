@@ -59,11 +59,12 @@ Recompilation is a different engineering approach from emulation, not a strictly
 - **Transparent Mini-Map & Soul Indicators**: Non-intrusive in-game mini-map HUD with adjustable opacity (`M` key toggle) and live enemy soul possession indicators (`1/9`).
 - **Fast Room Transitions & Fast Text**: Bypasses 16-frame screen fade waits for instant room traversal, with instant typewriter text delivery.
 - In-game settings overlay (`Esc`) — Display, Graphics, Audio, System, Gameplay, and Assist Tools sections.
-- Save states (10 slots, F1–F9 load / Shift+F1–F9 save) and a configurable rewind buffer.
+- **Visual Save-State Browser (`F12` + `F10` Save States Tab)**: 10-slot thumbnail card grid automatically capturing live PNG screenshots and Aria metadata (Area/Room, Character, Difficulty, Level, HP/MP, Soul %, Map %, IGT, Boss Fight badge, editable slot notes) with one-click Save, Load, and Delete alongside F1–F9 / Shift+F1–F9 hotkeys and configurable rewind.
+- **Death/Boss Quick Retry, Native SRAM Save Anywhere (`Ctrl+S`) & Auto-Save on Room Change**: Instant boss-arena and room-entrance retries on death (preserving the scripted Chaos event), retail-compatible native GBA SRAM saving anywhere outside boss fights/transitions (`SaveData_SaveSlotToSram`), plus **Skip Boot/Intro Logos** and persistent **Skip Seen Cutscenes**.
 - Fast-forward, authentic pixel grid, and color-correction filters.
 - ROM picker on first launch (native file dialog) with the choice persisted next to the executable.
 - Modern action-based input remapping (keyboard + gamepad) with automatic controller-glyph detection.
-- Cheats: **Infinite HP**, **Infinite MP**, **Infinite Hearts**, **Invincibility**, **One-Hit Kill**, **EXP Multiplier (1×–16×)**, and **Guaranteed Soul Drops**.
+- Cheats: **Infinite HP**, **Infinite MP**, **Infinite Hearts**, **Invincibility**, **One-Hit Kill**, **Freeze Enemies (Time Stop)**, **Noclip (Free-Fly)**, **EXP Multiplier (1×–16×)**, and **Guaranteed Soul Drops**.
 - One-shot grants: all bullet / guardian / enchant / ability souls, all weapons, all armor and accessories, all consumables, and a full map reveal (with automated timestamped backup saves).
 
 **Roadmap status**: All phases **P0–P10** are complete (see [ROADMAP.md](ROADMAP.md) for the full breakdown).
@@ -159,9 +160,9 @@ cmake --build build --target aria_recomp
 # 1. Verify C++ offsets & symbol tables against third_party/cvaos (LoadsOfBytes/cvaos-decomp)
 python scripts/verify_decomp_symbols.py
 
-# 2. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats, QoL, Graphics/Interpolation, Audio FLAC/OGG/WAV, Mods, Practice/Randomizer, Soul Trade TCP, P9 Accessibility/Achievements/Diagnostics, P7 HD Asset Packs)
-cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol test_qol_suite test_graphics_suite test_audio_system test_mod_manager test_practice_randomizer test_soul_trade_net test_p9_polish test_hd_asset_pack
-ctest --test-dir build --output-on-failure -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest|QolSuiteTest|GraphicsSuiteTest|AudioSystemTest|ModManagerTest|PracticeRandomizerTest|SoulTradeNetTest|P9PolishTest|HdAssetPackTest"
+# 2. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats, QoL, Graphics/Interpolation, Audio FLAC/OGG/WAV, Mods, Practice/Randomizer, Soul Trade TCP, P9 Accessibility/Achievements/Diagnostics, P7 HD Asset Packs, Visual Save-State Browser & Retry/Save QoL)
+cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol test_qol_suite test_graphics_suite test_audio_system test_mod_manager test_practice_randomizer test_soul_trade_net test_p9_polish test_hd_asset_pack test_save_browser_qol
+ctest --test-dir build --output-on-failure -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest|QolSuiteTest|GraphicsSuiteTest|AudioSystemTest|ModManagerTest|PracticeRandomizerTest|SoulTradeNetTest|P9PolishTest|HdAssetPackTest|SaveBrowserQolTest"
 
 # 3. Recompilation Coverage & Runtime Misses Oracle (asserts 0 misses, 0 interpreted insns)
 python tests/test_misses.py

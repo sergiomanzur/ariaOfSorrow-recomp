@@ -174,6 +174,7 @@ struct SaveStateConfig {
     int totalSlots = 10;
     bool generateThumbnails = true;
     bool autoSaveOnExit = true;
+    bool showSaveStateBrowser = false;
 };
 
 struct AccessibilityConfig {

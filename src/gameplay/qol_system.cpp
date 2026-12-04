@@ -1,8 +1,14 @@
 #include "gameplay/qol_system.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
+#include <sstream>
+
+#include "gameplay/achievement_system.hpp"
 
 namespace aria::gameplay {
 
@@ -46,7 +52,9 @@ void QolSystem::SetRomData(const uint8_t* romData, size_t romSize) {
     m_romSize = romSize;
 }
 
-void QolSystem::Update(uint8_t* ewram, size_t ewramSize, uint16_t* displayBldY) {
+void QolSystem::Update(uint8_t* ewram, size_t ewramSize,
+                       uint16_t* displayBldY,
+                       const GuestSramAccess* sram) {
     if (!ewram || ewramSize < 0x20000) return;
 
     if (m_notificationFramesRemaining > 0) {
@@ -63,6 +71,13 @@ void QolSystem::Update(uint8_t* ewram, size_t ewramSize, uint16_t* displayBldY) 
     if (m_config.fastText) {
         ProcessFastText(ewram, ewramSize);
     }
+
+    if (m_config.skipIntro) {
+        ProcessIntroSkip(ewram, ewramSize, displayBldY);
+    }
+
+    ProcessSeenCutsceneSkip(ewram, ewramSize);
+    ProcessCheckpointsAndRetry(ewram, ewramSize, sram);
 }
 
 // =========================================================================
@@ -548,6 +563,458 @@ void QolSystem::ProcessFastText(uint8_t* ewram, size_t ewramSize) {
     // Previously this code cleared ewram[0x131BF], which is playerState.lastUsedRedSoul!
     ewram[qol_offsets::kTextCharTimer] = 0;
     ewram[qol_offsets::kTextCharDelay] = 0;
+}
+
+void QolSystem::ProcessIntroSkip(uint8_t* ewram, size_t ewramSize, uint16_t* displayBldY) {
+    if (!m_config.skipIntro || !ewram || ewramSize < 0x20000) return;
+
+    // Verified against GameModeKonamiLogoUpdate (game_modes.c:459-541),
+    // GameModeLicensedByNintendoUpdate (game_modes.c:548-615), and
+    // GameModeIntroCutsceneUpdate (intro_cutscene.c:168-365):
+    // Pressing START/A (KEY_START = 0x0008) advances each splash/intro stage cleanly
+    // through the game's own fade-out -> next-mode state transitions.
+    const uint8_t mode = ewram[Ewram::GAME_MODE];
+    if (mode == static_cast<uint8_t>(TopGameMode::KonamiLogo) ||
+        mode == static_cast<uint8_t>(TopGameMode::LicensedByNintendo) ||
+        mode == static_cast<uint8_t>(TopGameMode::IntroCutscene)) {
+        const uint8_t stage = ewram[Ewram::GAME_MODE_STAGE];
+        if (stage >= 2) {
+            uint16_t newIn = ReadLe<uint16_t>(ewram + Ewram::INPUT_NEW);
+            newIn |= 0x0008u; // KEY_START
+            WriteLe<uint16_t>(ewram + Ewram::INPUT_NEW, newIn);
+
+            const uint16_t timer = ReadLe<uint16_t>(ewram + Ewram::GAME_MODE_TIMER);
+            if (timer > 1) {
+                WriteLe<uint16_t>(ewram + Ewram::GAME_MODE_TIMER, static_cast<uint16_t>(1));
+            }
+            if (displayBldY && stage >= 4 && *displayBldY < kBldYMaxValue) {
+                *displayBldY = kBldYMaxValue;
+            }
+            ++m_introFramesSkipped;
+        }
+    }
+}
+
+void QolSystem::SetSeenCutscenesPath(const std::filesystem::path& path) {
+    m_seenCutscenesPath = path;
+}
+
+bool QolSystem::LoadSeenCutscenes() {
+    if (m_seenCutscenesPath.empty()) return false;
+    std::ifstream ifs(m_seenCutscenesPath);
+    if (!ifs.is_open()) return false;
+    m_seenCutscenePtrs.clear();
+    std::string line;
+    while (std::getline(ifs, line)) {
+        if (line.empty()) continue;
+        try {
+            const uint32_t addr = static_cast<uint32_t>(std::stoul(line, nullptr, 16));
+            if (addr >= aria::symbols::ROM_BASE) {
+                m_seenCutscenePtrs.insert(addr);
+            }
+        } catch (...) {}
+    }
+    return true;
+}
+
+bool QolSystem::SaveSeenCutscenes() const {
+    if (m_seenCutscenesPath.empty()) return false;
+    std::error_code ec;
+    if (m_seenCutscenesPath.has_parent_path()) {
+        std::filesystem::create_directories(m_seenCutscenesPath.parent_path(), ec);
+    }
+    std::ofstream ofs(m_seenCutscenesPath);
+    if (!ofs.is_open()) return false;
+    std::vector<uint32_t> sorted(m_seenCutscenePtrs.begin(), m_seenCutscenePtrs.end());
+    std::sort(sorted.begin(), sorted.end());
+    for (uint32_t addr : sorted) {
+        ofs << "0x" << std::hex << std::uppercase << std::setw(8) << std::setfill('0') << addr << "\n";
+    }
+    return static_cast<bool>(ofs);
+}
+
+void QolSystem::ProcessSeenCutsceneSkip(uint8_t* ewram, size_t ewramSize) {
+    if (!ewram || ewramSize < Ewram::EWRAM_STRUCT_END) return;
+    if (ewram[Ewram::GAME_MODE] != static_cast<uint8_t>(TopGameMode::InGame)) return;
+
+    const uint32_t convPtr = ReadLe<uint32_t>(ewram + Ewram::CONVERSATION_TEXT);
+    const uint8_t pauseByte = ewram[Ewram::TEXT_WINDOW_PAUSE];
+    const uint8_t openAmt = ewram[Ewram::TEXT_WINDOW_OPENING];
+    const bool dialogActive = (convPtr >= aria::symbols::ROM_BASE && pauseByte != 255u && openAmt > 0u);
+
+    if (dialogActive) {
+        const bool alreadySeen = (m_seenCutscenePtrs.count(convPtr) != 0);
+        if (alreadySeen && m_config.skipSeenCutscenes && convPtr != m_activeUnseenCutscenePtr) {
+            // Verified against ewram.h:1168: textWindowState (low nibble of 0x00414) = 5
+            // is the exact skip state written by EventSceneControllerUpdate on START press.
+            const uint8_t curStateByte = ewram[Ewram::TEXT_WINDOW_STATE];
+            if ((curStateByte & 0x0Fu) != 5u) {
+                ewram[Ewram::TEXT_WINDOW_STATE] = static_cast<uint8_t>((curStateByte & 0xF0u) | 5u);
+            }
+            ewram[Ewram::TEXT_CHAR_TIMER] = 0;
+            ewram[Ewram::TEXT_CHAR_DELAY] = 0;
+            if (m_lastSkippedCutscenePtr != convPtr) {
+                m_lastSkippedCutscenePtr = convPtr;
+                ++m_cutscenesSkipped;
+                PushNotification("Skipped Seen Cutscene", 90);
+            }
+        } else if (!alreadySeen) {
+            m_activeUnseenCutscenePtr = convPtr;
+        }
+    } else {
+        if (m_activeUnseenCutscenePtr != 0) {
+            const bool inserted = m_seenCutscenePtrs.insert(m_activeUnseenCutscenePtr).second;
+            m_activeUnseenCutscenePtr = 0;
+            if (inserted) {
+                SaveSeenCutscenes();
+            }
+        }
+        m_lastSkippedCutscenePtr = 0;
+    }
+}
+
+// =========================================================================
+// 6. Death / Boss Quick Retry & Native SRAM Save Anywhere / Auto-Save
+// =========================================================================
+
+bool QolSystem::CaptureCheckpoint(const uint8_t* ewram, size_t ewramSize, RetryCheckpoint& out) {
+    if (!ewram || ewramSize < Ewram::EWRAM_STRUCT_END) return false;
+    const uint32_t roomDef = ReadLe<uint32_t>(ewram + Ewram::CURRENT_ROOM_DEF);
+    if (roomDef < aria::symbols::ROM_BASE) return false;
+
+    const int16_t px = static_cast<int16_t>(ReadLe<int32_t>(ewram + Ewram::ENTITY_ARRAY + EntityOffsets::POS_X) >> 16);
+    const int16_t py = static_cast<int16_t>(ReadLe<int32_t>(ewram + Ewram::ENTITY_ARRAY + EntityOffsets::POS_Y) >> 16);
+    const uint16_t camX = ReadLe<uint16_t>(ewram + Ewram::BG1_INFO + 0x06);
+    const uint16_t camY = ReadLe<uint16_t>(ewram + Ewram::BG1_INFO + 0x0A);
+
+    out.valid = true;
+    out.area = ewram[Ewram::CURRENT_AREA];
+    out.room = ewram[Ewram::CURRENT_ROOM];
+    out.roomDefAddr = roomDef;
+    out.camX = camX;
+    out.camY = camY;
+    out.playerX = (px > 0) ? px : 64;
+    out.playerY = (py > 0) ? py : 112;
+    return true;
+}
+
+bool QolSystem::ApplyRoomJumpCheckpoint(uint8_t* ewram, size_t ewramSize, const RetryCheckpoint& cp) {
+    if (!ewram || ewramSize < Ewram::EWRAM_STRUCT_END || !cp.valid || cp.roomDefAddr < aria::symbols::ROM_BASE) {
+        return false;
+    }
+
+    // Restore Soma/Julius to full HP & MP before jumping back into the checkpoint room.
+    const uint16_t maxHp = ReadLe<uint16_t>(ewram + Ewram::MAX_HP);
+    const uint16_t maxMp = ReadLe<uint16_t>(ewram + Ewram::MAX_MP);
+    if (maxHp > 0 && maxHp <= 9999) {
+        WriteLe<int16_t>(ewram + Ewram::CURRENT_HP, static_cast<int16_t>(maxHp));
+    }
+    if (maxMp > 0 && maxMp <= 9999) {
+        WriteLe<int16_t>(ewram + Ewram::CURRENT_MP, static_cast<int16_t>(maxMp));
+    }
+
+    // Clear death/boss/event/HUD-hidden transient flags & unpause.
+    uint32_t stateFlags = ReadLe<uint32_t>(ewram + Ewram::STATE_FLAGS);
+    stateFlags &= ~(StateFlags::PLAYER_DEAD | StateFlags::BOSS_FIGHT |
+                    StateFlags::EVENT_RUNNING | StateFlags::HUD_HIDDEN);
+    WriteLe<uint32_t>(ewram + Ewram::STATE_FLAGS, stateFlags);
+    ewram[Ewram::PAUSED_FLAGS] &= static_cast<uint8_t>(~0x01u);
+
+    // Ensure GameMode is InGame and trigger RoomJump_Begin (subMode = 8, step = 0)
+    // verified against RoomJump_SetDestination (practice_randomizer.cpp & room_entities.c).
+    ewram[Ewram::GAME_MODE] = static_cast<uint8_t>(TopGameMode::InGame);
+    WriteLe<uint32_t>(ewram + Ewram::ROOM_JUMP_DEST, cp.roomDefAddr);
+    WriteLe<uint16_t>(ewram + Ewram::ROOM_JUMP_CAM_X, cp.camX);
+    WriteLe<uint16_t>(ewram + Ewram::ROOM_JUMP_CAM_Y, cp.camY);
+    WriteLe<int16_t>(ewram + Ewram::ROOM_JUMP_PLAYER_X, cp.playerX);
+    WriteLe<int16_t>(ewram + Ewram::ROOM_JUMP_PLAYER_Y, cp.playerY);
+    ewram[Ewram::CURRENT_AREA] = cp.area;
+    ewram[Ewram::CURRENT_ROOM] = cp.room;
+    ewram[Ewram::SUB_MODE] = static_cast<uint8_t>(InGameSubMode::RoomJump);
+    ewram[Ewram::SUB_MODE_STEP] = 0;
+    WriteLe<uint16_t>(ewram + Ewram::SUB_MODE_COUNTER, 0);
+    return true;
+}
+
+bool QolSystem::TriggerQuickRetry(uint8_t* ewram, size_t ewramSize, bool preferBoss) {
+    if (preferBoss && m_lastBossCheckpoint.valid) {
+        if (ApplyRoomJumpCheckpoint(ewram, ewramSize, m_lastBossCheckpoint)) {
+            ++m_bossRetries;
+            PushNotification("Boss Quick Retry!", 120);
+            return true;
+        }
+    }
+    if (m_lastRoomCheckpoint.valid) {
+        if (ApplyRoomJumpCheckpoint(ewram, ewramSize, m_lastRoomCheckpoint)) {
+            ++m_deathRetries;
+            PushNotification("Quick Retry: Room Checkpoint!", 120);
+            return true;
+        }
+    }
+    return false;
+}
+
+void QolSystem::RequestQuickRetry(bool preferBoss) {
+    m_pendingManualRetryPreferBoss.store(preferBoss, std::memory_order_relaxed);
+    m_pendingManualRetry.store(true, std::memory_order_release);
+}
+
+void QolSystem::RequestSaveAnywhere() {
+    m_pendingManualSave.store(true, std::memory_order_release);
+}
+
+bool QolSystem::PerformSaveAnywhere(uint8_t* ewram, size_t ewramSize,
+                                    const GuestSramAccess& sram,
+                                    std::string* statusOut) {
+    auto fail = [&](const char* reason) {
+        m_lastSaveStatus = reason;
+        if (statusOut) *statusOut = reason;
+        return false;
+    };
+
+    if (!ewram || ewramSize < Ewram::EWRAM_STRUCT_END || !sram.read8 || !sram.write8) {
+        return fail("SRAM or EWRAM unavailable");
+    }
+    const uint8_t gameMode = ewram[Ewram::GAME_MODE];
+    const uint8_t subMode = ewram[Ewram::SUB_MODE];
+    if (gameMode != static_cast<uint8_t>(TopGameMode::InGame) ||
+        subMode != static_cast<uint8_t>(InGameSubMode::Playing)) {
+        return fail("Only available during active gameplay");
+    }
+    const uint32_t stateFlags = ReadLe<uint32_t>(ewram + Ewram::STATE_FLAGS);
+    if (stateFlags & (StateFlags::BOSS_FIGHT | StateFlags::ROOM_TRANSITION |
+                      StateFlags::PLAYER_DEAD | StateFlags::ENDING_SEQUENCE)) {
+        return fail("Cannot save during boss fight, death, or room transition");
+    }
+    if ((ewram[Ewram::BOSS_RUSH_FLAGS] & 0x03u) != 0u) {
+        return fail("Cannot save during Boss Rush mode");
+    }
+    const int16_t hp = ReadLe<int16_t>(ewram + Ewram::CURRENT_HP);
+    if (hp <= 0) {
+        return fail("Cannot save while defeated");
+    }
+    const uint32_t roomDef = ReadLe<uint32_t>(ewram + Ewram::CURRENT_ROOM_DEF);
+    if (roomDef < aria::symbols::ROM_BASE) {
+        return fail("Invalid room definition");
+    }
+
+    // 1. Mirror SaveData_StorePlayerPosition (third_party/cvaos/src/engine/map_flags.c:575-600)
+    //    and gameState.roomData = currentRoomDefinition (ewram.h:1150, bg_effects.c:1610).
+    WriteLe<uint32_t>(ewram + Ewram::ROOM_DATA, roomDef);
+    const int16_t px = static_cast<int16_t>(ReadLe<int32_t>(ewram + Ewram::ENTITY_ARRAY + EntityOffsets::POS_X) >> 16);
+    const int16_t py = static_cast<int16_t>(ReadLe<int32_t>(ewram + Ewram::ENTITY_ARRAY + EntityOffsets::POS_Y) >> 16);
+    uint16_t camX = ReadLe<uint16_t>(ewram + Ewram::BG1_INFO + 0x06);
+    uint16_t camY = ReadLe<uint16_t>(ewram + Ewram::BG1_INFO + 0x0A);
+
+    // Check BG1 BgMapMetadata->heightCells < 2 adjustment (-0x30) safely if pointer is in EWRAM/ROM
+    const uint32_t bg1MetaPtr = ReadLe<uint32_t>(ewram + Ewram::BG1_INFO);
+    uint8_t heightCells = 2;
+    if (bg1MetaPtr >= aria::symbols::EWRAM_BASE &&
+        bg1MetaPtr - aria::symbols::EWRAM_BASE + 2 <= ewramSize) {
+        heightCells = ewram[bg1MetaPtr - aria::symbols::EWRAM_BASE + 1];
+    } else if (m_romData && bg1MetaPtr >= aria::symbols::ROM_BASE &&
+               bg1MetaPtr - aria::symbols::ROM_BASE + 2 <= m_romSize) {
+        heightCells = m_romData[bg1MetaPtr - aria::symbols::ROM_BASE + 1];
+    }
+    if (heightCells < 2) {
+        camY = static_cast<uint16_t>(camY - 0x30u);
+    }
+
+    WriteLe<uint16_t>(ewram + Ewram::SAVED_CAMERA_X, camX);
+    WriteLe<uint16_t>(ewram + Ewram::SAVED_CAMERA_Y, camY);
+    WriteLe<int16_t>(ewram + Ewram::SAVED_PLAYER_X, (px != 0 || py != 0) ? px : static_cast<int16_t>(64));
+    WriteLe<int16_t>(ewram + Ewram::SAVED_PLAYER_Y, (px != 0 || py != 0) ? py : static_cast<int16_t>(112));
+
+    // 2. Mirror SaveData_UpdateSlotSummary (third_party/cvaos/src/engine/save_data.c:509-517)
+    WriteLe<uint32_t>(ewram + Ewram::SAVE_GOLD, ReadLe<uint32_t>(ewram + Ewram::CURRENT_GOLD));
+    ewram[Ewram::SAVE_LEVEL] = ewram[Ewram::CURRENT_LEVEL];
+    ewram[Ewram::SAVE_CHARACTER] = ewram[Ewram::CURRENT_CHARACTER];
+    ewram[Ewram::SAVE_UNUSED] = ewram[Ewram::CURRENT_CHARACTER + 1];
+    const uint16_t mapTenths = static_cast<uint16_t>(
+        std::clamp(AchievementSystem::ComputeMapCompletionTenths(ewram, ewramSize), 0, 1000));
+    WriteLe<uint16_t>(ewram + Ewram::SAVE_MAP_TENTHS, mapTenths);
+
+    // 3. Mirror SramCheckInitialized + SaveData_SaveSlotToSram (sram.c & save_data.c:525-545)
+    static constexpr char kSramSig[16] = {'C','A','S','T','L','E','V','A','N','I','A','2','-','0','1','0'};
+    bool sigValid = true;
+    for (uint32_t i = 0; i < 16; ++i) {
+        if (sram.read8(i) != static_cast<uint8_t>(kSramSig[i])) {
+            sigValid = false;
+            break;
+        }
+    }
+    if (!sigValid) {
+        for (uint32_t i = 0; i < 16; ++i) {
+            sram.write8(i, static_cast<uint8_t>(kSramSig[i]));
+        }
+        sram.write8(0x10, 0);
+    }
+
+    const uint8_t slot = std::min<uint8_t>(ewram[Ewram::CURRENT_SAVE_SLOT], 5u);
+    const uint32_t slotBase = 0x10u + static_cast<uint32_t>(slot) * 0x47Cu;
+
+    // Lock slot bit
+    const uint8_t lockedMask = static_cast<uint8_t>(sram.read8(0x10) | (1u << slot));
+    sram.write8(0x10, lockedMask);
+
+    // Block 1: playerStatus (0x190 bytes from EWRAM+0x1325C)
+    for (uint32_t i = 0; i < 0x190u; ++i) {
+        sram.write8(slotBase + i, ewram[Ewram::PLAYER_STATUS + i]);
+    }
+    // Block 2: SaveHeader (0x20 bytes from EWRAM+0x00094)
+    for (uint32_t i = 0; i < 0x20u; ++i) {
+        sram.write8(slotBase + 0x190u + i, ewram[Ewram::PLAYER_NAME + i]);
+    }
+    // Block 3: mapCells .. roomData (0x2CC bytes from EWRAM+0x000B4)
+    for (uint32_t i = 0; i < 0x2CCu; ++i) {
+        sram.write8(slotBase + 0x1B0u + i, ewram[Ewram::MAP_CELLS + i]);
+    }
+
+    // Unlock slot bit
+    const uint8_t unlockedMask = static_cast<uint8_t>(sram.read8(0x10) & ~(1u << slot));
+    sram.write8(0x10, unlockedMask);
+
+    char msg[128];
+    std::snprintf(msg, sizeof(msg), "Saved to SRAM File %u (Area %u, Room %u)",
+                  static_cast<unsigned>(slot / 2u + 1u),
+                  static_cast<unsigned>(ewram[Ewram::CURRENT_AREA]),
+                  static_cast<unsigned>(ewram[Ewram::CURRENT_ROOM]));
+    m_lastSaveStatus = msg;
+    if (statusOut) *statusOut = msg;
+    return true;
+}
+
+void QolSystem::ProcessCheckpointsAndRetry(uint8_t* ewram, size_t ewramSize,
+                                           const GuestSramAccess* sram) {
+    if (!ewram || ewramSize < Ewram::EWRAM_STRUCT_END) return;
+
+    const uint8_t gameMode = ewram[Ewram::GAME_MODE];
+    const uint8_t subMode = ewram[Ewram::SUB_MODE];
+    const uint32_t stateFlags = ReadLe<uint32_t>(ewram + Ewram::STATE_FLAGS);
+    const bool inBossFight = (stateFlags & StateFlags::BOSS_FIGHT) != 0;
+
+    // 1. Track room-entry & boss-entry checkpoints during active gameplay
+    if (gameMode == static_cast<uint8_t>(TopGameMode::InGame) &&
+        subMode == static_cast<uint8_t>(InGameSubMode::Playing)) {
+        m_retryCooldownActive = false;
+
+        const uint8_t area = ewram[Ewram::CURRENT_AREA];
+        const uint8_t room = ewram[Ewram::CURRENT_ROOM];
+        const bool roomChanged = (area != m_trackedArea || room != m_trackedRoom);
+
+        if (roomChanged) {
+            m_trackedArea = area;
+            m_trackedRoom = room;
+            CaptureCheckpoint(ewram, ewramSize, m_lastRoomCheckpoint);
+
+            // Auto-Save on Room Change (native retail SRAM save!)
+            if (m_config.autoSaveOnRoomChange && sram && sram->read8 && sram->write8) {
+                std::string st;
+                if (PerformSaveAnywhere(ewram, ewramSize, *sram, &st)) {
+                    ++m_autoSaves;
+                    PushNotification("Auto-Saved (" + std::to_string(area) + ":" + std::to_string(room) + ")", 90);
+                }
+            }
+        }
+
+        if (inBossFight && !m_wasInBossFight) {
+            // Capture clean entry checkpoint right as the boss battle begins
+            if (m_lastRoomCheckpoint.valid &&
+                m_lastRoomCheckpoint.area == area && m_lastRoomCheckpoint.room == room) {
+                m_lastBossCheckpoint = m_lastRoomCheckpoint;
+            } else {
+                CaptureCheckpoint(ewram, ewramSize, m_lastBossCheckpoint);
+            }
+        }
+        m_wasInBossFight = inBossFight;
+
+        // Handle manual "Save Anywhere Now" request (F5 / UI button)
+        if (m_pendingManualSave.exchange(false, std::memory_order_acq_rel)) {
+            if (m_config.allowSaveAnywhere && sram && sram->read8 && sram->write8) {
+                std::string st;
+                if (PerformSaveAnywhere(ewram, ewramSize, *sram, &st)) {
+                    ++m_manualSaves;
+                    PushNotification(st, 150);
+                } else {
+                    PushNotification("Save Blocked: " + st, 150);
+                }
+            }
+        }
+
+        // Handle manual "Retry Boss / Room Now" request
+        if (m_pendingManualRetry.exchange(false, std::memory_order_acq_rel)) {
+            TriggerQuickRetry(ewram, ewramSize, m_pendingManualRetryPreferBoss.load(std::memory_order_relaxed));
+        }
+        return;
+    }
+
+    // 2. Intercept Soma/Julius Death or Game Over for instant Boss / Death Quick Retry!
+    const bool isDeathState =
+        (gameMode == static_cast<uint8_t>(TopGameMode::InGame) &&
+         subMode == static_cast<uint8_t>(InGameSubMode::Death)) ||
+        (gameMode == static_cast<uint8_t>(TopGameMode::GameOver));
+
+    // Never intercept the scripted Chaos defeat transition (STATE_CHAOS_FIGHT).
+    const bool isScriptedChaos = (stateFlags & StateFlags::CHAOS_FIGHT) != 0;
+
+    if (isDeathState && !isScriptedChaos && !m_retryCooldownActive) {
+        if (m_config.bossQuickRetry && m_wasInBossFight && m_lastBossCheckpoint.valid) {
+            if (TriggerQuickRetry(ewram, ewramSize, true)) {
+                m_retryCooldownActive = true;
+                m_wasInBossFight = false;
+            }
+        } else if (m_config.deathQuickRetry && m_lastRoomCheckpoint.valid) {
+            if (TriggerQuickRetry(ewram, ewramSize, false)) {
+                m_retryCooldownActive = true;
+                m_wasInBossFight = false;
+            }
+        }
+    }
+}
+
+void QolSystem::PushNotification(const std::string& msg, int durationFrames) {
+    m_lastNotification = msg;
+    m_notificationFramesRemaining = durationFrames;
+}
+
+QolTelemetry QolSystem::GetTelemetry() const {
+    QolTelemetry t;
+    t.hasRoomCheckpoint = m_lastRoomCheckpoint.valid;
+    t.hasBossCheckpoint = m_lastBossCheckpoint.valid;
+    t.lastRoomArea = m_lastRoomCheckpoint.area;
+    t.lastRoomId = m_lastRoomCheckpoint.room;
+    t.lastBossArea = m_lastBossCheckpoint.area;
+    t.lastBossRoom = m_lastBossCheckpoint.room;
+    t.deathRetries = m_deathRetries;
+    t.bossRetries = m_bossRetries;
+    t.manualSaves = m_manualSaves;
+    t.autoSaves = m_autoSaves;
+    t.introFramesSkipped = m_introFramesSkipped;
+    t.cutscenesSkipped = m_cutscenesSkipped;
+    t.seenCutscenesCount = m_seenCutscenePtrs.size();
+    t.lastSaveStatus = m_lastSaveStatus;
+    return t;
+}
+
+void QolSystem::ResetSessionTracking() {
+    m_lastRoomCheckpoint = RetryCheckpoint{};
+    m_lastBossCheckpoint = RetryCheckpoint{};
+    m_trackedArea = 0xFF;
+    m_trackedRoom = 0xFF;
+    m_wasInBossFight = false;
+    m_retryCooldownActive = false;
+    m_pendingManualSave.store(false, std::memory_order_relaxed);
+    m_pendingManualRetry.store(false, std::memory_order_relaxed);
+    m_seenCutscenePtrs.clear();
+    m_activeUnseenCutscenePtr = 0;
+    m_lastSkippedCutscenePtr = 0;
+    m_deathRetries = 0;
+    m_bossRetries = 0;
+    m_manualSaves = 0;
+    m_autoSaves = 0;
+    m_introFramesSkipped = 0;
+    m_cutscenesSkipped = 0;
+    m_lastSaveStatus.clear();
 }
 
 } // namespace aria::gameplay

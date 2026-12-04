@@ -57,6 +57,7 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 - [x] Implement atomic save state manager with SHA-1 validation and state integrity.
 - [x] Implement 10-second deterministic ring buffer rewind engine (600 frames at 60 Hz).
 - [x] Add state restoration verification ensuring zero state corruption.
+- [x] Implement Visual Save-State Browser (`src/state/save_state_browser.cpp`, `src/ui/save_state_browser_ui.cpp`): 10-slot GPU thumbnail card grid (`F12` standalone window + `F10` Overlay `Save States` tab + Esc Settings toggle) capturing live PNG screenshots and rich Aria metadata (Area/Room, Character, Difficulty, Level, HP/MP, Soul %, Map %, IGT, Boss badge, editable slot notes) with one-click Save/Load/Delete.
 
 ### P4 — Adaptive Widescreen & High-Refresh Presentation
 - [x] Implement authentic 3:2 Native presentation (240×160 GBA geometry) and selectable 16:9 view (284×160 logical view).
@@ -71,7 +72,7 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
 
 ### P5 — Game-Aware Cheats & Quality-of-Life Subsystems
 - [x] Hook into `cvaos` symbol addresses for Player stats, Souls, Inventory, and RNG.
-- [x] Implement cheat suite (`cheat_system.cpp`): Infinite HP/MP/Hearts, Invincibility, One-hit kills, EXP multiplier, Guaranteed Soul drops.
+- [x] Implement cheat suite (`cheat_system.cpp`): Infinite HP/MP/Hearts, Invincibility, One-hit kills, EXP multiplier, Guaranteed Soul drops, Freeze Enemies (native Chronomage `timeStopTimer`), and Noclip (`INPUT_HELD` free-flight clamped to room dimensions).
 - [x] Implement Modern Gameplay & Controls suite (`qol_system.cpp`):
   - **Quick Soul / Weapon Loadouts ("Dawn of Sorrow" Fix)**: Instant 3-slot loadout switching via `L2/LT`, `Q` hotkey, or `L + Select` GBA combo without pausing.
   - **Infamous Luck Stat Bug Fix**: Mathematically corrected drop scaling fixing retail GBA division-underflow bug where Luck worsened drop odds.
@@ -80,6 +81,9 @@ This roadmap outlines the prioritized phases (P0 to P10) for building the defini
   - **Enemy Soul Indicators**: Real-time HUD badge displaying enemy soul possession count (`1/9` or `0/9 Uncollected`).
   - **Floating Enemy HP Bars & Elemental Weaknesses** (`combat_overlay.cpp`): Live per-enemy HP bars anchored via `gEntityBoxes`, soul indicators, and verified elemental weakness (`+0x1A`) / resistance (`+0x1C`) badges (`SLH/FIR/ICE/LIT/DRK/HLY/PSN/CRS/STN`).
   - **Real-Time Hitbox & Hurtbox Viewer** (`combat_overlay.cpp`, `H` hotkey): Frame-exact overlay reading IWRAM `gPlayerAttackRect`, `gPlayerHurtRect`, and `gEntityBoxes[0xD0]`.
+  - **Death & Boss Quick Retry**: Automatic room-entry and boss-arena checkpoint capture with instant full HP/MP restoration and clean `RoomJump` reload upon death/Game Over (strictly bypassing scripted Chaos defeat).
+  - **Native Retail SRAM Save Anywhere (`Ctrl+S`) & Auto-Save on Room Change**: Byte-exact retail GBA SRAM writer mirroring `SaveData_StorePlayerPosition`, `SaveData_UpdateSlotSummary`, and `SaveData_SaveSlotToSram` (with safety guards blocking saves during boss fights, transitions, death, Boss Rush, or endings).
+  - **Skip Boot/Intro & Skip Seen Cutscenes**: Accelerates boot logos/intro cutscene via game-native input/fade state machines and tracks viewed `conversationText` ROM pointers (`aria_seen_cutscenes.txt`) to auto-close repeat dialogue sequences.
   - **Fast Room Transitions**: Bypasses 16-frame screen fade waits for instant, fluid castle traversal.
   - **Fast Text & Fast-Forward**: Instant typewriter display and turbo cutscene progression.
   - **Practice / Speedrun Warper, Konami Developer Debug Menus & Seeded In-Process Randomizer** (`practice_randomizer.cpp`): Live Boss/Area Warper via `RoomJump_SetDestination` + `sAreaRoomTables` (22 verified presets), unlocked hidden Konami developer modes (`1967`/`2229`/`2739`/`4531` + Master Debug + Stage Select with automatic debug font/palette upload), and a zero-ROM-patching deterministic seeded Enemy / Soul Drop / Item Randomizer (`RoomEntity_Spawn`, `SoulPickup_Create`, `Pickup_CreateItem`) with safe progression logic.

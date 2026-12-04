@@ -17,6 +17,7 @@
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
 #include "platform/diagnostics.hpp"
+#include "state/save_state_browser.hpp"
 
 #include "recomp_runtime_ui.h"
 
@@ -42,6 +43,7 @@ void PushConfigToSystems() {
     aria::net::SoulTradeNet::Get().SetConfig(cfg.network);
     aria::platform::AccessibilityAndDeck::Get().SetConfig(cfg.accessibility);
     aria::gameplay::AchievementSystem::Get().SetConfig(cfg.achievements);
+    aria::state::SaveStateBrowser::Get().SetGenerateThumbnails(cfg.saveStates.generateThumbnails);
     const std::filesystem::path cfgDir = std::filesystem::path(ConfigSavePath()).parent_path();
     const std::filesystem::path crashPath = cfgDir.empty() ? std::filesystem::path("aria_crash.log")
                                                            : (cfgDir / "aria_crash.log");
@@ -77,6 +79,8 @@ int IndexToRefreshRate(int idx) {
 constexpr const char* kKeyCheatsEnable     = "cheats.enable";
 constexpr const char* kKeyCheatsInfiniteHp = "cheats.infinite_hp";
 constexpr const char* kKeyCheatsInfiniteMp = "cheats.infinite_mp";
+constexpr const char* kKeyCheatsFreezeEnemies = "cheats.freeze_enemies";
+constexpr const char* kKeyCheatsNoclip     = "cheats.noclip";
 constexpr const char* kKeyCheatsLevelUpOne = "cheats.level_up_one";
 constexpr const char* kKeyCheatsTargetLevel= "cheats.target_level";
 constexpr const char* kKeyCheatsSetLevel   = "cheats.set_level";
@@ -102,6 +106,16 @@ constexpr const char* kKeyQolEnemyWeaknesses = "gameplay.enemy_weaknesses";
 constexpr const char* kKeyQolFastDoors       = "gameplay.fast_doors";
 constexpr const char* kKeyQolFastText        = "gameplay.fast_text";
 constexpr const char* kKeyQolCutsceneFf      = "gameplay.cutscene_ff";
+constexpr const char* kKeyQolDeathQuickRetry = "gameplay.death_quick_retry";
+constexpr const char* kKeyQolBossQuickRetry  = "gameplay.boss_quick_retry";
+constexpr const char* kKeyQolRetryNow        = "gameplay.retry_checkpoint_now";
+constexpr const char* kKeyQolAutoSaveRoom    = "gameplay.autosave_room";
+constexpr const char* kKeyQolAllowSaveAny    = "gameplay.allow_save_anywhere";
+constexpr const char* kKeyQolSaveNow         = "gameplay.save_anywhere_now";
+constexpr const char* kKeyQolSkipIntro       = "gameplay.skip_intro";
+constexpr const char* kKeyQolSkipSeenScenes  = "gameplay.skip_seen_cutscenes";
+constexpr const char* kKeySaveBrowserShow    = "save_states.show_browser";
+constexpr const char* kKeySaveBrowserThumbs  = "save_states.generate_thumbnails";
 
 // Display & Graphics (incl. 120/144+ Hz Sub-Frame Interpolation)
 constexpr const char* kKeyDisplayIntegerScaling      = "display.integer_scaling";
@@ -251,6 +265,16 @@ const RecompRuntimeUiItem kItems[] = {
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
     },
     {
+        kKeyCheatsFreezeEnemies, "Cheats", "Freeze enemies (Time Stop)",
+        "Uses the game's Chronomage timeStopTimer to freeze all enemies and projectiles.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyCheatsNoclip, "Cheats", "Noclip (Free-fly)",
+        "Glides Soma freely along D-pad directions through walls and ceilings.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
         kKeyCheatsLevelUpOne, "Cheats", "Level up (+1)",
         "Gains exactly one level, applying the same stat growth the game itself would.",
         RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
@@ -360,6 +384,57 @@ const RecompRuntimeUiItem kItems[] = {
     {
         kKeyQolCutsceneFf, "Gameplay", "Cutscene fast-forward",
         "Hold FastForward action or Start to speed through cutscene dialogues.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolDeathQuickRetry, "Gameplay", "Death quick retry",
+        "Instantly respawns at the last room entrance with full HP/MP on death instead of Game Over.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolBossQuickRetry, "Gameplay", "Boss quick retry",
+        "Instantly retries the current boss arena on death without reloading from a save room.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolRetryNow, "Gameplay", "Retry boss / room checkpoint now",
+        "Immediately warps back to the last captured boss or room entrance checkpoint with full HP/MP.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolAutoSaveRoom, "Gameplay", "Auto-save on room change",
+        "Automatically writes a retail-compatible native SRAM save whenever entering a safe room.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolAllowSaveAny, "Gameplay", "Allow save anywhere",
+        "Enables saving native retail SRAM progress anywhere outside boss fights and transitions (Ctrl+S).",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolSaveNow, "Gameplay", "Save native SRAM now [Ctrl+S]",
+        "Writes current progress, room, and position directly to your active native GBA SRAM slot.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolSkipIntro, "Gameplay", "Skip boot & intro logos",
+        "Automatically fast-forwards past Konami/Nintendo splash logos and opening intro cutscene.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolSkipSeenScenes, "Gameplay", "Skip seen cutscenes",
+        "Remembers viewed story dialogues and automatically skips them on repeat runs or retries.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    // Visual Save-State Browser
+    {
+        kKeySaveBrowserShow, "Gameplay", "Visual Save-State Browser [F12]",
+        "Opens the 10-slot visual save-state grid with live screenshots, stats, notes, and one-click load/save.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeySaveBrowserThumbs, "Gameplay", "Capture save-state thumbnails",
+        "Saves a live PNG screenshot and Aria metadata JSON whenever any save-state slot is written.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
     },
     // Display & Sub-Frame Interpolation
@@ -724,6 +799,8 @@ int AriaUiGet(const char* key, int* valueOut) {
     if (std::strcmp(key, kKeyCheatsEnable) == 0) { *valueOut = cfg.cheats.enableCheats ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyCheatsInfiniteHp) == 0) { *valueOut = cfg.cheats.infiniteHP ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyCheatsInfiniteMp) == 0) { *valueOut = cfg.cheats.infiniteMP ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyCheatsFreezeEnemies) == 0) { *valueOut = cfg.cheats.freezeEnemies ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyCheatsNoclip) == 0) { *valueOut = cfg.cheats.noclip ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyCheatsTargetLevel) == 0) {
         *valueOut = std::clamp(cfg.cheats.targetLevel, 1, aria::gameplay::grant_offsets::kMaxLevel);
         return 1;
@@ -740,6 +817,14 @@ int AriaUiGet(const char* key, int* valueOut) {
     if (std::strcmp(key, kKeyQolFastDoors) == 0) { *valueOut = cfg.gameplay.fastDoorTransitions ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyQolFastText) == 0) { *valueOut = cfg.gameplay.fastText ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyQolCutsceneFf) == 0) { *valueOut = cfg.gameplay.cutsceneFastForward ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolDeathQuickRetry) == 0) { *valueOut = cfg.gameplay.deathQuickRetry ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolBossQuickRetry) == 0) { *valueOut = cfg.gameplay.bossQuickRetry ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolAutoSaveRoom) == 0) { *valueOut = cfg.gameplay.autoSaveOnRoomChange ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolAllowSaveAny) == 0) { *valueOut = cfg.gameplay.allowSaveAnywhere ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolSkipIntro) == 0) { *valueOut = cfg.gameplay.skipIntro ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyQolSkipSeenScenes) == 0) { *valueOut = cfg.gameplay.skipSeenCutscenes ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeySaveBrowserShow) == 0) { *valueOut = cfg.saveStates.showSaveStateBrowser ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeySaveBrowserThumbs) == 0) { *valueOut = cfg.saveStates.generateThumbnails ? 1 : 0; return 1; }
 
     if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) { *valueOut = cfg.display.integerScaling ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyDisplayFilter) == 0) { *valueOut = static_cast<int>(cfg.display.displayFilter); return 1; }
@@ -821,6 +906,8 @@ int AriaUiSet(const char* key, int value) {
     if (std::strcmp(key, kKeyCheatsEnable) == 0) { cfg.cheats.enableCheats = value != 0; }
     else if (std::strcmp(key, kKeyCheatsInfiniteHp) == 0) { cfg.cheats.infiniteHP = value != 0; }
     else if (std::strcmp(key, kKeyCheatsInfiniteMp) == 0) { cfg.cheats.infiniteMP = value != 0; }
+    else if (std::strcmp(key, kKeyCheatsFreezeEnemies) == 0) { cfg.cheats.freezeEnemies = value != 0; }
+    else if (std::strcmp(key, kKeyCheatsNoclip) == 0) { cfg.cheats.noclip = value != 0; }
     else if (std::strcmp(key, kKeyCheatsTargetLevel) == 0) {
         cfg.cheats.targetLevel = std::clamp(value, 1, aria::gameplay::grant_offsets::kMaxLevel);
     } else if (std::strcmp(key, kKeyQolQuickLoadouts) == 0) { cfg.gameplay.enableQuickLoadouts = value != 0; }
@@ -834,6 +921,14 @@ int AriaUiSet(const char* key, int value) {
     else if (std::strcmp(key, kKeyQolFastDoors) == 0) { cfg.gameplay.fastDoorTransitions = value != 0; }
     else if (std::strcmp(key, kKeyQolFastText) == 0) { cfg.gameplay.fastText = value != 0; }
     else if (std::strcmp(key, kKeyQolCutsceneFf) == 0) { cfg.gameplay.cutsceneFastForward = value != 0; }
+    else if (std::strcmp(key, kKeyQolDeathQuickRetry) == 0) { cfg.gameplay.deathQuickRetry = value != 0; }
+    else if (std::strcmp(key, kKeyQolBossQuickRetry) == 0) { cfg.gameplay.bossQuickRetry = value != 0; }
+    else if (std::strcmp(key, kKeyQolAutoSaveRoom) == 0) { cfg.gameplay.autoSaveOnRoomChange = value != 0; }
+    else if (std::strcmp(key, kKeyQolAllowSaveAny) == 0) { cfg.gameplay.allowSaveAnywhere = value != 0; }
+    else if (std::strcmp(key, kKeyQolSkipIntro) == 0) { cfg.gameplay.skipIntro = value != 0; }
+    else if (std::strcmp(key, kKeyQolSkipSeenScenes) == 0) { cfg.gameplay.skipSeenCutscenes = value != 0; }
+    else if (std::strcmp(key, kKeySaveBrowserShow) == 0) { cfg.saveStates.showSaveStateBrowser = value != 0; }
+    else if (std::strcmp(key, kKeySaveBrowserThumbs) == 0) { cfg.saveStates.generateThumbnails = value != 0; }
     else if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) { cfg.display.integerScaling = value != 0; }
     else if (std::strcmp(key, kKeyDisplayFilter) == 0) {
         cfg.display.displayFilter = static_cast<aria::config::DisplayFilter>(std::clamp(value, 0, 4));
@@ -925,6 +1020,15 @@ int AriaUiAction(const char* key) {
     }
     if (std::strcmp(key, kKeyHdPackReload) == 0) {
         aria::graphics::HdAssetPackManager::Get().ScanAndLoad();
+        return 1;
+    }
+    if (std::strcmp(key, kKeyQolRetryNow) == 0) {
+        aria::gameplay::QolSystem::Get().RequestQuickRetry(true);
+        return 1;
+    }
+    if (std::strcmp(key, kKeyQolSaveNow) == 0) {
+        if (!cfg.gameplay.allowSaveAnywhere) return 0;
+        aria::gameplay::QolSystem::Get().RequestSaveAnywhere();
         return 1;
     }
     if (std::strcmp(key, kKeyPracticeWarpNow) == 0) {
@@ -1026,6 +1130,7 @@ int AriaUiEnabled(const char* key) {
 
     if (std::strncmp(key, "gameplay.", 9) == 0) {
         if (std::strcmp(key, kKeyQolPityThreshold) == 0) return cfg.gameplay.farmPitySystem ? 1 : 0;
+        if (std::strcmp(key, kKeyQolSaveNow) == 0) return cfg.gameplay.allowSaveAnywhere ? 1 : 0;
         return 1;
     }
     if (std::strcmp(key, kKeyDisplayTargetRefreshRate) == 0) {
@@ -1082,6 +1187,7 @@ int AriaUiEnabled(const char* key) {
 
     static const char* const kGatedCheats[] = {
         kKeyCheatsInfiniteHp,   kKeyCheatsInfiniteMp,
+        kKeyCheatsFreezeEnemies, kKeyCheatsNoclip,
         kKeyGrantBulletSouls,   kKeyGrantGuardianSouls,
         kKeyGrantEnchantSouls,  kKeyGrantAbilitySouls,
         kKeyGrantWeapons,       kKeyGrantArmor,
