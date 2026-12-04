@@ -18,6 +18,12 @@ void TestDefaultConfig() {
     assert(cfg.GetConfig().audio.replacementMusicPack == "default_ost");
     assert(cfg.GetConfig().gameplay.showEnemyHpBars == false);
     assert(cfg.GetConfig().gameplay.showEnemyWeaknesses == false);
+    assert(cfg.GetConfig().gameplay.showInteractiveCastleMap == false);
+    assert(cfg.GetConfig().gameplay.castleMapShowUnvisited == true);
+    assert(cfg.GetConfig().gameplay.castleMapShowPickups == true);
+    assert(cfg.GetConfig().gameplay.castleMapShowMissingSouls == true);
+    assert(cfg.GetConfig().gameplay.castleMapShowBosses == true);
+    assert(cfg.GetConfig().gameplay.castleMapShowSecretWalls == true);
     assert(cfg.GetConfig().developer.showHitboxes == false);
     assert(cfg.GetConfig().developer.showQuickOverlay == false);
     assert(cfg.GetConfig().developer.showPerfProfiler == false);
@@ -68,6 +74,12 @@ void TestConfigSaveLoadRoundtrip() {
     cfg.GetConfig().gameplay.soulDropMultiplier = 2.5f;
     cfg.GetConfig().gameplay.showEnemyHpBars = true;
     cfg.GetConfig().gameplay.showEnemyWeaknesses = true;
+    cfg.GetConfig().gameplay.showInteractiveCastleMap = true;
+    cfg.GetConfig().gameplay.castleMapShowUnvisited = false;
+    cfg.GetConfig().gameplay.castleMapShowPickups = false;
+    cfg.GetConfig().gameplay.castleMapShowMissingSouls = false;
+    cfg.GetConfig().gameplay.castleMapShowBosses = false;
+    cfg.GetConfig().gameplay.castleMapShowSecretWalls = false;
     cfg.GetConfig().gameplay.deathQuickRetry = true;
     cfg.GetConfig().gameplay.bossQuickRetry = true;
     cfg.GetConfig().gameplay.autoSaveOnRoomChange = true;
@@ -140,6 +152,12 @@ void TestConfigSaveLoadRoundtrip() {
     assert(cfg.GetConfig().gameplay.soulDropMultiplier == 2.5f);
     assert(cfg.GetConfig().gameplay.showEnemyHpBars == true);
     assert(cfg.GetConfig().gameplay.showEnemyWeaknesses == true);
+    assert(cfg.GetConfig().gameplay.showInteractiveCastleMap == true);
+    assert(cfg.GetConfig().gameplay.castleMapShowUnvisited == false);
+    assert(cfg.GetConfig().gameplay.castleMapShowPickups == false);
+    assert(cfg.GetConfig().gameplay.castleMapShowMissingSouls == false);
+    assert(cfg.GetConfig().gameplay.castleMapShowBosses == false);
+    assert(cfg.GetConfig().gameplay.castleMapShowSecretWalls == false);
     assert(cfg.GetConfig().gameplay.deathQuickRetry == true);
     assert(cfg.GetConfig().gameplay.bossQuickRetry == true);
     assert(cfg.GetConfig().gameplay.autoSaveOnRoomChange == true);

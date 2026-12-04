@@ -13,6 +13,7 @@
 #include "audio/audio_system.hpp"
 #include "audio/sdl_audio_output.hpp"
 #include "gameplay/achievement_system.hpp"
+#include "gameplay/castle_tracker.hpp"
 #include "gameplay/cheat_system.hpp"
 #include "gameplay/grant_system.hpp"
 #include "gameplay/practice_randomizer.hpp"
@@ -36,6 +37,7 @@
 #endif
 #if defined(GBARECOMP_RUNTIME_UI)
 #include "imgui.h"
+#include "ui/castle_tracker_ui.hpp"
 #include "ui/feature_overlay.hpp"
 #include "ui/save_state_browser_ui.hpp"
 #endif
@@ -449,13 +451,23 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
         }
         s_prevQKey = qKey;
 
-        bool mKey = (ks[SDL_SCANCODE_M] != 0);
+        const bool shiftHeld = (ks[SDL_SCANCODE_LSHIFT] != 0 || ks[SDL_SCANCODE_RSHIFT] != 0);
+        bool mKey = (ks[SDL_SCANCODE_M] != 0) && !shiftHeld;
         if (mKey && !s_prevMKey) {
             auto gpCfg = qol.GetConfig();
             gpCfg.transparentMiniMap = !gpCfg.transparentMiniMap;
             qol.SetConfig(gpCfg);
         }
         s_prevMKey = mKey;
+
+        static bool s_prevCastleMapKey = false;
+        bool castleMapKey = (ks[SDL_SCANCODE_N] != 0) || (shiftHeld && (ks[SDL_SCANCODE_M] != 0));
+        if (castleMapKey && !s_prevCastleMapKey) {
+            auto& gpCfg = aria::config::ConfigSystem::Get().GetConfig().gameplay;
+            gpCfg.showInteractiveCastleMap = !gpCfg.showInteractiveCastleMap;
+            aria::ui::SaveAndPushConfig();
+        }
+        s_prevCastleMapKey = castleMapKey;
 
         static bool s_prevBKey = false;
         bool bKey = (ks[SDL_SCANCODE_B] != 0);
@@ -726,10 +738,11 @@ void AriaImGuiOverlayRender() {
             cfg.graphics.hdFonts, cfg.graphics.hdDialogueBox);
     }
 
-    // 5. Interactive Quick Feature Overlay [F10], Performance Profiler [F11], Visual Save-State Browser [F12], and Achievement Toasts
+    // 5. Interactive Quick Feature Overlay [F10], Performance Profiler [F11], Visual Save-State Browser [F12], Interactive Castle Map [N / Shift+M], and Achievement Toasts
     aria::ui::RenderPerfProfilerHud();
     aria::ui::RenderAchievementToastHud();
     aria::ui::RenderStandaloneSaveStateBrowserWindow(g_activeEwram, g_activeEwramSize);
+    aria::ui::RenderCastleTrackerWindow(g_activeEwram, g_activeEwramSize);
     aria::ui::RenderFeatureOverlayMenu(g_activeEwram, g_activeEwramSize);
 }
 #endif
@@ -1328,6 +1341,45 @@ bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
         return true;
     }
 
+    if (contains("\"castle_tracker_status\"")) {
+        auto& tracker = aria::gameplay::CastleTracker::Get();
+        aria::gameplay::CastleProgressSnapshot snap;
+        const bool evaluated = tracker.EvaluateLiveState(g_activeEwram, g_activeEwramSize, snap);
+        char buf[512];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"indexed\":%s,\"evaluated\":%s,"
+            "\"valid_cells\":%d,\"save_cells\":%d,\"warp_cells\":%d,"
+            "\"rooms\":%zu,\"pickups_indexed\":%zu,\"souls_indexed\":%zu,"
+            "\"visited_cells\":%d,\"map_pct_tenths\":%d,"
+            "\"souls_owned\":%d,\"ability_souls\":%d,\"bestiary_defeated\":%d,"
+            "\"pickups_collected\":%d,\"pickups_applicable\":%d,"
+            "\"bosses_defeated\":%d,\"bosses_total\":%d,"
+            "\"current_area\":%u,\"current_room\":%u,\"player_cell_x\":%d,\"player_cell_y\":%d}",
+            tracker.IsIndexed() ? "true" : "false",
+            evaluated ? "true" : "false",
+            tracker.GetValidCellCount(),
+            tracker.GetSaveCellCount(),
+            tracker.GetWarpCellCount(),
+            tracker.GetRooms().size(),
+            tracker.GetPickups().size(),
+            tracker.GetSouls().size(),
+            snap.visitedCells,
+            snap.mapCompletionTenths,
+            snap.collectibleSoulsOwned,
+            snap.abilitySoulsOwned,
+            snap.bestiaryDefeated,
+            snap.pickupsCollected,
+            snap.pickupsApplicable,
+            snap.bossesDefeated,
+            snap.bossesTotal,
+            static_cast<unsigned>(snap.currentArea),
+            static_cast<unsigned>(snap.currentRoom),
+            snap.playerCellX,
+            snap.playerCellY);
+        out = buf;
+        return true;
+    }
+
     return false;
 }
 } // namespace
@@ -1638,6 +1690,13 @@ int main(int argc, char* argv[]) {
             aria::graphics::AdaptiveWidescreen::Get().SetRomData(g_romBuffer.data(), g_romBuffer.size());
             aria::gameplay::QolSystem::Get().SetRomData(g_romBuffer.data(), g_romBuffer.size());
             aria::audio::AudioSystem::Get().SetRomData(g_romBuffer.data(), g_romBuffer.size());
+            if (aria::gameplay::CastleTracker::Get().BuildFromRom(g_romBuffer.data(), g_romBuffer.size())) {
+                std::cout << "[INFO] CastleTracker indexed "
+                          << aria::gameplay::CastleTracker::Get().GetRooms().size() << " rooms, "
+                          << aria::gameplay::CastleTracker::Get().GetValidCellCount() << " map cells, "
+                          << aria::gameplay::CastleTracker::Get().GetPickups().size() << " pickups, "
+                          << aria::gameplay::CastleTracker::Get().GetSouls().size() << " souls.\n";
+            }
         }
     }
 

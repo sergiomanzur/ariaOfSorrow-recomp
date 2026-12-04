@@ -119,6 +119,14 @@ struct GameplayConfig {
     bool showEnemyHpBars = false;
     bool showEnemyWeaknesses = false;
 
+    // Interactive Castle Completionist Map & Bestiary/Soul Tracker (read-only)
+    bool showInteractiveCastleMap = false;
+    bool castleMapShowUnvisited = true;
+    bool castleMapShowPickups = true;
+    bool castleMapShowMissingSouls = true;
+    bool castleMapShowBosses = true;
+    bool castleMapShowSecretWalls = true;
+
     // Speed & Transitions
     bool fastDoorTransitions = false;
     bool fastText = false;

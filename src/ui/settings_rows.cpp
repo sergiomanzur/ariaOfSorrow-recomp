@@ -116,6 +116,12 @@ constexpr const char* kKeyQolSkipIntro       = "gameplay.skip_intro";
 constexpr const char* kKeyQolSkipSeenScenes  = "gameplay.skip_seen_cutscenes";
 constexpr const char* kKeySaveBrowserShow    = "save_states.show_browser";
 constexpr const char* kKeySaveBrowserThumbs  = "save_states.generate_thumbnails";
+constexpr const char* kKeyCastleMapShow      = "gameplay.castle_map_show";
+constexpr const char* kKeyCastleMapUnvisited = "gameplay.castle_map_unvisited";
+constexpr const char* kKeyCastleMapPickups   = "gameplay.castle_map_pickups";
+constexpr const char* kKeyCastleMapSouls     = "gameplay.castle_map_missing_souls";
+constexpr const char* kKeyCastleMapBosses    = "gameplay.castle_map_bosses";
+constexpr const char* kKeyCastleMapSecrets   = "gameplay.castle_map_secrets";
 
 // Display & Graphics (incl. 120/144+ Hz Sub-Frame Interpolation)
 constexpr const char* kKeyDisplayIntegerScaling      = "display.integer_scaling";
@@ -435,6 +441,37 @@ const RecompRuntimeUiItem kItems[] = {
     {
         kKeySaveBrowserThumbs, "Gameplay", "Capture save-state thumbnails",
         "Saves a live PNG screenshot and Aria metadata JSON whenever any save-state slot is written.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    // Interactive Castle Completionist Map & Bestiary/Soul Tracker (read-only)
+    {
+        kKeyCastleMapShow, "Gameplay", "Interactive Castle Map [N / Shift+M]",
+        "Opens the zoomable 64x35 Castle Map & Bestiary/Soul/Item completionist tracker.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyCastleMapUnvisited, "Gameplay", "Castle Map: show unvisited rooms",
+        "Displays unvisited castle rooms dimly on the tracker map (read-only; never modifies GBA map flags).",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyCastleMapPickups, "Gameplay", "Castle Map: highlight uncollected items",
+        "Marks rooms that still contain uncollected static items, weapons, armor, or soul statues.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyCastleMapSouls, "Gameplay", "Castle Map: highlight missing souls",
+        "Marks rooms containing enemies whose soul you have not yet collected.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyCastleMapBosses, "Gameplay", "Castle Map: show boss markers",
+        "Displays boss room icons colored red (alive) or green (defeated).",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyCastleMapSecrets, "Gameplay", "Castle Map: highlight secret walls",
+        "Highlights unbroken flag-gated secret walls from sGameFlagMapCoordinates.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
     },
     // Display & Sub-Frame Interpolation
@@ -825,6 +862,12 @@ int AriaUiGet(const char* key, int* valueOut) {
     if (std::strcmp(key, kKeyQolSkipSeenScenes) == 0) { *valueOut = cfg.gameplay.skipSeenCutscenes ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeySaveBrowserShow) == 0) { *valueOut = cfg.saveStates.showSaveStateBrowser ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeySaveBrowserThumbs) == 0) { *valueOut = cfg.saveStates.generateThumbnails ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyCastleMapShow) == 0) { *valueOut = cfg.gameplay.showInteractiveCastleMap ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyCastleMapUnvisited) == 0) { *valueOut = cfg.gameplay.castleMapShowUnvisited ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyCastleMapPickups) == 0) { *valueOut = cfg.gameplay.castleMapShowPickups ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyCastleMapSouls) == 0) { *valueOut = cfg.gameplay.castleMapShowMissingSouls ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyCastleMapBosses) == 0) { *valueOut = cfg.gameplay.castleMapShowBosses ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyCastleMapSecrets) == 0) { *valueOut = cfg.gameplay.castleMapShowSecretWalls ? 1 : 0; return 1; }
 
     if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) { *valueOut = cfg.display.integerScaling ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyDisplayFilter) == 0) { *valueOut = static_cast<int>(cfg.display.displayFilter); return 1; }
@@ -929,6 +972,12 @@ int AriaUiSet(const char* key, int value) {
     else if (std::strcmp(key, kKeyQolSkipSeenScenes) == 0) { cfg.gameplay.skipSeenCutscenes = value != 0; }
     else if (std::strcmp(key, kKeySaveBrowserShow) == 0) { cfg.saveStates.showSaveStateBrowser = value != 0; }
     else if (std::strcmp(key, kKeySaveBrowserThumbs) == 0) { cfg.saveStates.generateThumbnails = value != 0; }
+    else if (std::strcmp(key, kKeyCastleMapShow) == 0) { cfg.gameplay.showInteractiveCastleMap = value != 0; }
+    else if (std::strcmp(key, kKeyCastleMapUnvisited) == 0) { cfg.gameplay.castleMapShowUnvisited = value != 0; }
+    else if (std::strcmp(key, kKeyCastleMapPickups) == 0) { cfg.gameplay.castleMapShowPickups = value != 0; }
+    else if (std::strcmp(key, kKeyCastleMapSouls) == 0) { cfg.gameplay.castleMapShowMissingSouls = value != 0; }
+    else if (std::strcmp(key, kKeyCastleMapBosses) == 0) { cfg.gameplay.castleMapShowBosses = value != 0; }
+    else if (std::strcmp(key, kKeyCastleMapSecrets) == 0) { cfg.gameplay.castleMapShowSecretWalls = value != 0; }
     else if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) { cfg.display.integerScaling = value != 0; }
     else if (std::strcmp(key, kKeyDisplayFilter) == 0) {
         cfg.display.displayFilter = static_cast<aria::config::DisplayFilter>(std::clamp(value, 0, 4));

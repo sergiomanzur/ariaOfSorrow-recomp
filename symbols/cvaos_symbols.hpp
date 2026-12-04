@@ -72,6 +72,7 @@ namespace cvaos_us {
         constexpr uint32_t SAVED_PLAYER_X      = 0x00338; // s16 gameState.savedPlayerX
         constexpr uint32_t SAVED_PLAYER_Y      = 0x0033A; // s16 gameState.savedPlayerY
         constexpr uint32_t GAME_FLAGS          = 0x0033C; // u32 gameFlags[8] (256 story/event flags)
+        constexpr uint32_t COLLECTED_PICKUPS   = 0x00360; // u32 collectedPickupFlags[6] (192 static room pickup bits)
         constexpr uint32_t ACTIVATED_WARP_FLAGS= 0x00378; // u32 activatedWarpFlags[1]
         constexpr uint32_t BOSS_EVENT_FLAGS    = 0x0037E; // u16 bossEventFlags (BOSS_DEFEATED_*)
         constexpr uint32_t ROOM_DATA           = 0x003CC; // u32* gameState.roomData (RoomDefinition* persisted to SRAM)
@@ -176,10 +177,16 @@ namespace cvaos_us {
         constexpr uint32_t BASE_STATS          = 0x13282; // u16 baseStats[4] (STR, CON, INT, LCK)
         constexpr uint32_t CURRENT_EXP         = 0x1328C; // u32
         constexpr uint32_t CURRENT_GOLD        = 0x13290; // u32
+        constexpr uint32_t ITEM_INVENTORY      = 0x13294; // u8 itemInventory[0x20] (32 consumables, 0x1D..0x1F = castle maps)
+        constexpr uint32_t WEAPON_INVENTORY    = 0x132B4; // u8 weaponInventory[0x3B] (59 weapons)
+        constexpr uint32_t ARMOR_INVENTORY     = 0x132EF; // u8 armorInventory[0x19] (25 armors)
+        constexpr uint32_t ACCESSORY_INVENTORY = 0x13308; // u8 accessoryInventory[0x14] (20 accessories)
         constexpr uint32_t RED_SOUL_INV        = 0x1331C; // u8 redSoulInventory[2][0x1C]
         constexpr uint32_t BLUE_SOUL_INV       = 0x13354; // u8 blueSoulInventory[2][0xD]
         constexpr uint32_t YELLOW_SOUL_INV     = 0x1336E; // u8 yellowSoulInventory[2][0x12]
         constexpr uint32_t ABILITY_SOUL_INV    = 0x13392; // u8 abilitySoulInventory[3]
+        constexpr uint32_t ABILITY_FLAGS       = 0x13396; // u8 abilityFlags[2]
+        constexpr uint32_t ENEMY_FLAGS         = 0x133A0; // u32 enemyFlags[12]: [0..3] defeated, [4..7] drop0, [8..11] drop1
 
         // Soul trade & debug menu work areas (ewram.h:1762-1773)
         constexpr uint32_t SOUL_TRADE_PACKETS  = 0x25484; // struct SoulTradePacket soulTradePackets[2] (16B each)
@@ -271,11 +278,16 @@ namespace cvaos_us {
         constexpr size_t   ENEMY_COUNT         = 113;      // IDs 0 (Bat) .. 112 (Chaos)
         constexpr uint32_t ENEMY_NAME_TEXT_IDS = 0x0EA628; // u16 sEnemyNameTextIds[113]
         constexpr uint32_t MAP_CELL_ROOM_INFO  = 0x116650; // u16 sMapCellRoomInfo[64 * 35]
+        constexpr uint32_t MAP_CELL_EDGES      = 0x117DD0; // u8  sMapCellEdges[32 * 47] (4 bits/cell)
+        constexpr uint32_t GAME_FLAG_MAP_COORDS= 0x1183B0; // s8  sGameFlagMapCoordinates[][2] (secret wall flags)
         constexpr uint32_t SONG_TABLE          = 0x27CD38; // struct Song gSongTable[] (8 bytes: u32 hdr, u16 ms, u16 me)
         constexpr size_t   SONG_ENTRY_SIZE     = 0x08;
         constexpr size_t   MUS_COUNT           = 46;       // BGM IDs 0..45 (constants/songs.h)
         constexpr uint32_t DEBUG_EXIT_OPTIONS  = 0x4F0B70; // struct DebugExitOptions sDebugExitOptions[17]
         constexpr uint32_t KEY_SOULS           = 0x4F140C; // struct SoulKey sKeySouls[5] (untradeable key souls)
+        constexpr uint32_t CONSUMABLE_INFO     = 0x505B3C; // struct ConsumableInfo sConsumableInfo[32] (0x10 bytes each)
+        constexpr size_t   CONSUMABLE_ENTRY_SZ = 0x10;
+        constexpr size_t   CONSUMABLE_COUNT    = 0x20;     // 32
         constexpr uint32_t WEAPON_INFO         = 0x505D3C; // struct WeaponInfo sWeaponInfo[59] (0x1C bytes each)
         constexpr size_t   WEAPON_ENTRY_SIZE   = 0x1C;
         constexpr size_t   WEAPON_COUNT        = 0x3B;     // 59
@@ -285,8 +297,15 @@ namespace cvaos_us {
         constexpr uint32_t ITEM_NAME_TEXT_IDS  = 0x506734; // u16 sItemNameTextIds[]
         constexpr uint32_t TEXT_ENTRIES        = 0x506B38; // u32 sTextEntries[] (localized ROM pointers)
         constexpr uint32_t TEXT_LANG_STRIDE    = 0x3C4;    // 0 = EN, 0x3C4 = FR, 0x788 = DE (text12.c:1234)
+        constexpr uint16_t SOUL_TEXT_BASE_RED  = 0x00E3;   // Hud_ShowSoulAcquiredMessage (bg_effects.c:1413)
+        constexpr uint16_t SOUL_TEXT_BASE_BLUE = 0x011B;   // 24 Guardian souls
+        constexpr uint16_t SOUL_TEXT_BASE_YEL  = 0x0133;   // 35 Enchant souls
+        constexpr uint16_t SOUL_TEXT_BASE_ABIL = 0x0156;   // 6 Ability souls
         constexpr uint32_t AREA_ROOM_TABLES    = 0x50EF08; // struct RoomDefinition** sAreaRoomTables[12]
         constexpr size_t   AREA_TABLE_COUNT    = 12;
+        constexpr uint32_t GOLD_DROPS          = 0x5250E4; // struct GoldDrop sGoldDrops[7] (12 bytes each)
+        constexpr size_t   GOLD_DROP_ENTRY_SZ  = 0x0C;
+        constexpr size_t   GOLD_DROP_COUNT     = 7;
         constexpr uint32_t WARP_ROOM_ENTRIES   = 0x525FBC; // sWarpRoomEntries
     } // namespace RomTables
 

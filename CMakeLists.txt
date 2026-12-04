@@ -51,6 +51,7 @@ add_library(aria_core STATIC
     src/audio/audio_decoders.cpp
     src/mods/mod_manager.cpp
     src/gameplay/achievement_system.cpp
+    src/gameplay/castle_tracker.cpp
     src/gameplay/cheat_system.cpp
     src/gameplay/grant_system.cpp
     src/gameplay/practice_randomizer.cpp
@@ -142,6 +143,7 @@ if(GBARECOMP_RUNTIME_UI_ROOT AND
         src/ui/settings_rows.cpp
         src/ui/feature_overlay.cpp
         src/ui/save_state_browser_ui.cpp
+        src/ui/castle_tracker_ui.cpp
         src/graphics/display_filters.cpp
         src/graphics/hd_ui_system.cpp
         src/graphics/hd_background_system.cpp
@@ -284,4 +286,8 @@ add_test(NAME HdAssetPackTest COMMAND test_hd_asset_pack)
 add_executable(test_save_browser_qol tests/test_save_browser_qol.cpp)
 target_link_libraries(test_save_browser_qol PRIVATE aria_core)
 add_test(NAME SaveBrowserQolTest COMMAND test_save_browser_qol)
+
+add_executable(test_castle_tracker tests/test_castle_tracker.cpp)
+target_link_libraries(test_castle_tracker PRIVATE aria_core)
+add_test(NAME CastleTrackerTest COMMAND test_castle_tracker)
 endif()

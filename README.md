@@ -57,6 +57,7 @@ Recompilation is a different engineering approach from emulation, not a strictly
 - **Luck Stat Bug Fix**: Mathematically corrected drop rate formula resolving retail GBA division-underflow bug where Luck penalized drops.
 - **Soul Drop Pity Counter**: Deterministic dry-kill tracking guaranteeing a soul drop after a configurable number of kills per enemy.
 - **Transparent Mini-Map & Soul Indicators**: Non-intrusive in-game mini-map HUD with adjustable opacity (`M` key toggle) and live enemy soul possession indicators (`1/9`).
+- **Interactive Castle Completionist Map & Bestiary/Soul Tracker (`N` / `Shift+M` + `F10` Castle Map Tab)**: Read-only zoomable/pannable 64×35 Dracula's Castle + Chaotic Realm atlas indexed live from your verified USA ROM (`sMapCellRoomInfo`, `sMapCellEdges`, `sGameFlagMapCoordinates`, `sAreaRoomTables`, all 343 rooms, 848 cells, 113 enemies, 120 souls, and 121 static pickups including Hard Mode & 100%-Soul Chaos Ring). Features live room/area/soul/bestiary/item/boss progress bars, unbroken secret-wall highlights, Save/Warp/Boss/Missing-Soul/Uncollected-Pickup markers, click-to-inspect room panels with optional Practice Warper, and click-any-soul/enemy/item map spawn cross-highlighting.
 - **Fast Room Transitions & Fast Text**: Bypasses 16-frame screen fade waits for instant room traversal, with instant typewriter text delivery.
 - In-game settings overlay (`Esc`) — Display, Graphics, Audio, System, Gameplay, and Assist Tools sections.
 - **Visual Save-State Browser (`F12` + `F10` Save States Tab)**: 10-slot thumbnail card grid automatically capturing live PNG screenshots and Aria metadata (Area/Room, Character, Difficulty, Level, HP/MP, Soul %, Map %, IGT, Boss Fight badge, editable slot notes) with one-click Save, Load, and Delete alongside F1–F9 / Shift+F1–F9 hotkeys and configurable rewind.
@@ -160,9 +161,9 @@ cmake --build build --target aria_recomp
 # 1. Verify C++ offsets & symbol tables against third_party/cvaos (LoadsOfBytes/cvaos-decomp)
 python scripts/verify_decomp_symbols.py
 
-# 2. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats, QoL, Graphics/Interpolation, Audio FLAC/OGG/WAV, Mods, Practice/Randomizer, Soul Trade TCP, P9 Accessibility/Achievements/Diagnostics, P7 HD Asset Packs, Visual Save-State Browser & Retry/Save QoL)
-cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol test_qol_suite test_graphics_suite test_audio_system test_mod_manager test_practice_randomizer test_soul_trade_net test_p9_polish test_hd_asset_pack test_save_browser_qol
-ctest --test-dir build --output-on-failure -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest|QolSuiteTest|GraphicsSuiteTest|AudioSystemTest|ModManagerTest|PracticeRandomizerTest|SoulTradeNetTest|P9PolishTest|HdAssetPackTest|SaveBrowserQolTest"
+# 2. C++ Host Unit Tests (ROM validator, Config, Actions, Cheats, QoL, Graphics/Interpolation, Audio FLAC/OGG/WAV, Mods, Practice/Randomizer, Soul Trade TCP, P9 Accessibility/Achievements/Diagnostics, P7 HD Asset Packs, Visual Save-State Browser & Retry/Save QoL, Interactive Castle Completionist Tracker)
+cmake --build build --target test_rom_validator test_config test_action_system test_cheats_qol test_qol_suite test_graphics_suite test_audio_system test_mod_manager test_practice_randomizer test_soul_trade_net test_p9_polish test_hd_asset_pack test_save_browser_qol test_castle_tracker
+ctest --test-dir build --output-on-failure -R "RomValidatorTest|ConfigSystemTest|ActionSystemTest|CheatsQolTest|QolSuiteTest|GraphicsSuiteTest|AudioSystemTest|ModManagerTest|PracticeRandomizerTest|SoulTradeNetTest|P9PolishTest|HdAssetPackTest|SaveBrowserQolTest|CastleTrackerTest"
 
 # 3. Recompilation Coverage & Runtime Misses Oracle (asserts 0 misses, 0 interpreted insns)
 python tests/test_misses.py

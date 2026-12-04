@@ -18,6 +18,7 @@
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
 #include "platform/diagnostics.hpp"
+#include "ui/castle_tracker_ui.hpp"
 #include "ui/save_state_browser_ui.hpp"
 #include "ui/settings_rows.hpp"
 
@@ -673,6 +674,14 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
             if (ImGui::Checkbox("Freeze Enemies (Chronomage Time Stop)", &cfg.cheats.freezeEnemies)) { changed = true; }
             if (ImGui::Checkbox("Noclip (D-Pad Free-Fly)", &cfg.cheats.noclip)) { changed = true; }
             ImGui::EndDisabled();
+            ImGui::EndTabItem();
+        }
+
+        // =====================================================================
+        // TAB 12: INTERACTIVE CASTLE COMPLETIONIST MAP & BESTIARY/SOUL TRACKER
+        // =====================================================================
+        if (ImGui::BeginTabItem("Castle Map")) {
+            RenderCastleTrackerPanel(ewram, ewramSize, true);
             ImGui::EndTabItem();
         }
 

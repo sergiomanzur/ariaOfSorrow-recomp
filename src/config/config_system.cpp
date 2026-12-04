@@ -117,6 +117,12 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
                 else if (key == "enemySoulIndicators") m_config.gameplay.enemySoulIndicators = (val == "true" || val == "1");
                 else if (key == "showEnemyHpBars") m_config.gameplay.showEnemyHpBars = (val == "true" || val == "1");
                 else if (key == "showEnemyWeaknesses") m_config.gameplay.showEnemyWeaknesses = (val == "true" || val == "1");
+                else if (key == "showInteractiveCastleMap") m_config.gameplay.showInteractiveCastleMap = (val == "true" || val == "1");
+                else if (key == "castleMapShowUnvisited") m_config.gameplay.castleMapShowUnvisited = (val == "true" || val == "1");
+                else if (key == "castleMapShowPickups") m_config.gameplay.castleMapShowPickups = (val == "true" || val == "1");
+                else if (key == "castleMapShowMissingSouls") m_config.gameplay.castleMapShowMissingSouls = (val == "true" || val == "1");
+                else if (key == "castleMapShowBosses") m_config.gameplay.castleMapShowBosses = (val == "true" || val == "1");
+                else if (key == "castleMapShowSecretWalls") m_config.gameplay.castleMapShowSecretWalls = (val == "true" || val == "1");
                 else if (key == "fastDoorTransitions") m_config.gameplay.fastDoorTransitions = (val == "true" || val == "1");
                 else if (key == "fastText") m_config.gameplay.fastText = (val == "true" || val == "1");
                 else if (key == "cutsceneFastForward") m_config.gameplay.cutsceneFastForward = (val == "true" || val == "1");
@@ -253,6 +259,12 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     file << "enemySoulIndicators = " << (m_config.gameplay.enemySoulIndicators ? "true" : "false") << "\n";
     file << "showEnemyHpBars = " << (m_config.gameplay.showEnemyHpBars ? "true" : "false") << "\n";
     file << "showEnemyWeaknesses = " << (m_config.gameplay.showEnemyWeaknesses ? "true" : "false") << "\n";
+    file << "showInteractiveCastleMap = " << (m_config.gameplay.showInteractiveCastleMap ? "true" : "false") << "\n";
+    file << "castleMapShowUnvisited = " << (m_config.gameplay.castleMapShowUnvisited ? "true" : "false") << "\n";
+    file << "castleMapShowPickups = " << (m_config.gameplay.castleMapShowPickups ? "true" : "false") << "\n";
+    file << "castleMapShowMissingSouls = " << (m_config.gameplay.castleMapShowMissingSouls ? "true" : "false") << "\n";
+    file << "castleMapShowBosses = " << (m_config.gameplay.castleMapShowBosses ? "true" : "false") << "\n";
+    file << "castleMapShowSecretWalls = " << (m_config.gameplay.castleMapShowSecretWalls ? "true" : "false") << "\n";
     file << "fastDoorTransitions = " << (m_config.gameplay.fastDoorTransitions ? "true" : "false") << "\n";
     file << "fastText = " << (m_config.gameplay.fastText ? "true" : "false") << "\n";
     file << "cutsceneFastForward = " << (m_config.gameplay.cutsceneFastForward ? "true" : "false") << "\n";
