@@ -18,7 +18,9 @@
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
 #include "platform/diagnostics.hpp"
+#include "platform/rom_picker.hpp"
 #include "state/save_state_browser.hpp"
+#include "ui/rom_picker_ui.hpp"
 
 #include "recomp_runtime_ui.h"
 
@@ -207,6 +209,10 @@ constexpr const char* kKeyAccExportDeckVdf   = "accessibility.export_steam_input
 constexpr const char* kKeyAchEnable          = "achievements.enable";
 constexpr const char* kKeyAchShowToasts      = "achievements.show_toasts";
 constexpr const char* kKeyAchReset           = "achievements.reset";
+
+// System / ROM Selection
+constexpr const char* kKeySystemSelectRom      = "system.select_rom";
+constexpr const char* kKeySystemPromptRomNext  = "system.prompt_rom_next_launch";
 
 // Developer / Overlays / P9 Profiler & Crash Diagnostics
 constexpr const char* kKeyDevQuickOverlay    = "developer.show_quick_overlay";
@@ -826,6 +832,17 @@ const RecompRuntimeUiItem kItems[] = {
         "Clears all locally tracked achievement unlocks in aria_achievements.json.",
         RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
     },
+    // System / ROM Picker
+    {
+        kKeySystemSelectRom, "System", "Select / change GBA ROM...",
+        "Opens the platform file picker to select and verify a Castlevania: Aria of Sorrow (USA v1.0) .gba ROM.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeySystemPromptRomNext, "System", "Open ROM picker on next launch",
+        "Clears the remembered ROM path in aria_config.ini so the full ROM picker screen appears on next launch.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
     // Developer, Performance Profiler & Crash Diagnostics
     {
         kKeyDevQuickOverlay, "Developer", "Quick Feature Overlay Menu [F10]",
@@ -1185,6 +1202,18 @@ int AriaUiAction(const char* key) {
     }
     if (std::strcmp(key, kKeyAchReset) == 0) {
         aria::gameplay::AchievementSystem::Get().ResetProgress(false);
+        return 1;
+    }
+    if (std::strcmp(key, kKeySystemSelectRom) == 0) {
+        const std::filesystem::path dir = std::filesystem::path(ConfigSavePath()).parent_path();
+        return TriggerInGameRomPicker(dir.empty()
+            ? aria::platform::RomPicker::GetExecutableDir(nullptr)
+            : dir) ? 1 : 0;
+    }
+    if (std::strcmp(key, kKeySystemPromptRomNext) == 0) {
+        auto& fullCfg = aria::config::ConfigSystem::Get().GetConfig();
+        fullCfg.paths.promptRomPickerOnLaunch = true;
+        SaveAndPushConfig();
         return 1;
     }
     if (std::strcmp(key, kKeyDevExportDiag) == 0) {

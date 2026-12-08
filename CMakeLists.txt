@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AriaRecomp VERSION 0.9.0 LANGUAGES C CXX)
+project(AriaRecomp VERSION 0.9.1 LANGUAGES C CXX)
 
 add_compile_definitions(ARIA_RECOMP_VERSION="${PROJECT_VERSION}")
 
@@ -89,11 +89,16 @@ add_library(aria_core STATIC
     src/net/soul_trade_net.cpp
     src/platform/accessibility_deck.cpp
     src/platform/diagnostics.cpp
+    src/platform/rom_picker.cpp
     src/state/save_state_browser.cpp
 )
 target_link_libraries(aria_core PUBLIC Threads::Threads)
 if(WIN32)
-    target_link_libraries(aria_core PUBLIC ws2_32)
+    target_link_libraries(aria_core PUBLIC ws2_32 comdlg32 user32)
+endif()
+if(ANDROID)
+    find_library(ARIA_ANDROID_LOG_LIB log REQUIRED)
+    target_link_libraries(aria_core PUBLIC SDL2::SDL2 ${ARIA_ANDROID_LOG_LIB})
 endif()
 
 # Shards from Recompilation. The BIOS-side generated_bios/ sources are NOT
@@ -168,6 +173,7 @@ if(GBARECOMP_RUNTIME_UI_ROOT AND
     target_sources(${GAME_TARGET} PRIVATE
         src/ui/settings_rows.cpp
         src/ui/feature_overlay.cpp
+        src/ui/rom_picker_ui.cpp
         src/ui/save_state_browser_ui.cpp
         src/ui/castle_tracker_ui.cpp
         src/graphics/display_filters.cpp
@@ -317,4 +323,8 @@ add_test(NAME SaveBrowserQolTest COMMAND test_save_browser_qol)
 add_executable(test_castle_tracker tests/test_castle_tracker.cpp)
 target_link_libraries(test_castle_tracker PRIVATE aria_core)
 add_test(NAME CastleTrackerTest COMMAND test_castle_tracker)
+
+add_executable(test_rom_picker tests/test_rom_picker.cpp)
+target_link_libraries(test_rom_picker PRIVATE aria_core)
+add_test(NAME RomPickerTest COMMAND test_rom_picker)
 endif()

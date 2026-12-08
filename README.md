@@ -69,7 +69,7 @@ Recompilation is a different engineering approach from emulation, not a strictly
 - **Visual Save-State Browser (`F12` + `F10` Save States Tab)**: 10-slot thumbnail card grid automatically capturing live PNG screenshots and Aria metadata (Area/Room, Character, Difficulty, Level, HP/MP, Soul %, Map %, IGT, Boss Fight badge, editable slot notes) with one-click Save, Load, and Delete alongside F1–F9 / Shift+F1–F9 hotkeys and configurable rewind.
 - **Death/Boss Quick Retry, Native SRAM Save Anywhere (`Ctrl+S`) & Auto-Save on Room Change**: Instant boss-arena and room-entrance retries on death (preserving the scripted Chaos event), retail-compatible native GBA SRAM saving anywhere outside boss fights/transitions (`SaveData_SaveSlotToSram`), plus **Skip Boot/Intro Logos** and persistent **Skip Seen Cutscenes**.
 - Fast-forward, authentic pixel grid, and color-correction filters.
-- ROM picker on first launch (native file dialog) with the choice persisted next to the executable.
+- **Cross-Platform Interactive ROM Picker**: Unified pre-boot ROM setup screen & native file picker across **Windows** (`GetOpenFileNameW`), **macOS** (`osascript`), **Linux** (`kdialog`/`zenity`/`qarma`/`yad`), **Steam Deck Gaming Mode** (gamepad-navigable built-in file browser), and **Android** (Storage Access Framework `ACTION_OPEN_DOCUMENT` with automatic scoped-storage import), plus desktop drag-and-drop, `--pick-rom`, and in-game ROM switching (`Esc` Settings / `F10` Overlay).
 - Modern action-based input remapping (keyboard + gamepad) with automatic controller-glyph detection.
 - Cheats: **Infinite HP**, **Infinite MP**, **Infinite Hearts**, **Invincibility**, **One-Hit Kill**, **Freeze Enemies (Time Stop)**, **Noclip (Free-Fly)**, **EXP Multiplier (1×–16×)**, and **Guaranteed Soul Drops**.
 - One-shot grants: all bullet / guardian / enchant / ability souls, all weapons, all armor and accessories, all consumables, and a full map reveal (with automated timestamped backup saves).
@@ -196,9 +196,9 @@ python tests/test_rom_picker_paths.py
 
 Copy the built `aria_recomp.exe` (and `SDL2.dll` on Windows) to wherever you want to keep the game.
 
-1. **First launch:** double-click the executable, or run it from a shortcut/launcher. It creates a default `aria_config.ini` next to itself. If it can't find a ROM (via config, command line, or a `Castlevania - Aria of Sorrow (USA).gba` sitting next to it), it opens a native file picker asking you to locate your own legally-dumped ROM.
-2. The ROM is verified against the known USA v1.0 SHA-1 and MD5. If it matches, the chosen path is written back to `aria_config.ini` as an absolute path.
-3. **Every launch after that** boots straight into the game — no re-prompting, regardless of what directory the process was started from.
+1. **First launch:** double-click the executable (or tap the app icon on Android). It creates a default `aria_config.ini` next to itself (or in app-private storage on Android). If it can't find a verified ROM (via config, command line, or auto-discovery), it opens the **Interactive ROM Picker** where you can click/tap **Browse** (native OS dialog / Android Storage Access Framework), drag and drop a `.gba` file on desktop, or browse folders directly with the built-in gamepad/touch-friendly file browser.
+2. The ROM is verified against the known USA v1.0 SHA-1 and MD5. On Android, the verified ROM is imported into app-private storage so saves work reliably under Scoped Storage; on desktop, the absolute path is saved to `aria_config.ini`.
+3. **Every launch after that** boots straight into the game — no re-prompting, regardless of what directory the process was started from. You can re-open the picker anytime with `--pick-rom` or via **Esc Settings -> System** / **F10 Overlay -> Accessibility & Deck**.
 4. Press **Esc** in-game to open the settings overlay.
 
 Command-line overrides remain available for scripted/headless use:

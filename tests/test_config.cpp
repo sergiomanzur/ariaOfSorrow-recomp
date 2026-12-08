@@ -43,6 +43,7 @@ void TestDefaultConfig() {
     assert(cfg.GetConfig().rewind.enableRewind == true);
     assert(cfg.GetConfig().rewind.bufferDurationSeconds == 10);
     assert(cfg.GetConfig().cheats.enableCheats == false);
+    assert(cfg.GetConfig().paths.promptRomPickerOnLaunch == false);
 
     std::cout << "[PASS] TestDefaultConfig\n";
 }
@@ -52,6 +53,7 @@ void TestConfigSaveLoadRoundtrip() {
     cfg.ResetToDefaults();
 
     // Modify values across Display, Audio, Gameplay, and Developer sections
+    cfg.GetConfig().paths.promptRomPickerOnLaunch = true;
     cfg.GetConfig().display.windowWidth = 1920;
     cfg.GetConfig().display.windowHeight = 1080;
     cfg.GetConfig().display.targetRefreshRate = 144;
@@ -134,6 +136,7 @@ void TestConfigSaveLoadRoundtrip() {
     bool loaded = cfg.LoadFromFile(tempFile);
     assert(loaded);
 
+    assert(cfg.GetConfig().paths.promptRomPickerOnLaunch == true);
     assert(cfg.GetConfig().display.windowWidth == 1920);
     assert(cfg.GetConfig().display.windowHeight == 1080);
     assert(cfg.GetConfig().display.targetRefreshRate == 144);

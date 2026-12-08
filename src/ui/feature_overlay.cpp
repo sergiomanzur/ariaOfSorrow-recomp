@@ -19,7 +19,9 @@
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
 #include "platform/diagnostics.hpp"
+#include "platform/rom_picker.hpp"
 #include "ui/castle_tracker_ui.hpp"
+#include "ui/rom_picker_ui.hpp"
 #include "ui/save_state_browser_ui.hpp"
 #include "ui/settings_rows.hpp"
 
@@ -488,6 +490,32 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
             }
             if (!s_deckNotice.empty()) {
                 ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f), "%s", s_deckNotice.c_str());
+            }
+
+            ImGui::Separator();
+            ImGui::TextUnformatted("GBA ROM Selection:");
+            ImGui::TextWrapped("Current ROM: %s",
+                               cfg.paths.romPath.empty()
+                                   ? "(Not saved - ROM picker will open on next launch)"
+                                   : cfg.paths.romPath.c_str());
+            const bool pickerBusy = IsInGameRomPickerBusy();
+            ImGui::BeginDisabled(pickerBusy);
+            if (ImGui::Button("Select / Change ROM...")) {
+                TriggerInGameRomPicker(aria::platform::RomPicker::GetExecutableDir(nullptr));
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Prompt Picker Next Launch")) {
+                cfg.paths.promptRomPickerOnLaunch = true;
+                changed = true;
+                s_deckNotice = "The full ROM picker will open on next launch.";
+            }
+            ImGui::EndDisabled();
+            const std::string romStatus = GetInGameRomPickerStatusMessage();
+            if (!romStatus.empty()) {
+                ImGui::TextColored(InGameRomPickerStatusIsError()
+                                       ? ImVec4(1.0f, 0.45f, 0.45f, 1.0f)
+                                       : ImVec4(0.55f, 0.92f, 0.65f, 1.0f),
+                                   "%s", romStatus.c_str());
             }
             ImGui::EndTabItem();
         }

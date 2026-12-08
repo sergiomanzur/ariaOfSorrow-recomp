@@ -22,6 +22,7 @@
 #include "net/soul_trade_net.hpp"
 #include "platform/accessibility_deck.hpp"
 #include "platform/diagnostics.hpp"
+#include "platform/rom_picker.hpp"
 #include "state/save_state_browser.hpp"
 #include "symbols/cvaos_symbols.hpp"
 #include "ui/settings_rows.hpp"
@@ -39,6 +40,7 @@
 #include "imgui.h"
 #include "ui/castle_tracker_ui.hpp"
 #include "ui/feature_overlay.hpp"
+#include "ui/rom_picker_ui.hpp"
 #include "ui/save_state_browser_ui.hpp"
 #endif
 #endif
@@ -65,6 +67,7 @@ extern "C" int g_ws_pillarbox_right;
 extern "C" int (*g_ws_tilemap_provider)(int bg, int hw_x, int screen_y, uint16_t* out_entry);
 
 static std::vector<uint8_t> g_romBuffer;
+static std::filesystem::path g_exeDir;
 static std::vector<uint8_t> g_iwramSnapshot(0x2100, 0);
 static std::mutex g_hdQuadsMutex;
 static std::vector<aria::graphics::HdDrawQuad> g_hdDrawQuads;
@@ -804,6 +807,7 @@ void AriaImGuiOverlayRender() {
     }
 
     // 5. Interactive Quick Feature Overlay [F10], Performance Profiler [F11], Visual Save-State Browser [F12], Interactive Castle Map [N / Shift+M], and Achievement Toasts
+    aria::ui::PollInGameRomPicker(g_exeDir);
     aria::ui::RenderPerfProfilerHud();
     aria::ui::RenderAchievementToastHud();
     aria::ui::RenderStandaloneSaveStateBrowserWindow(g_activeEwram, g_activeEwramSize);
@@ -857,109 +861,79 @@ void EnsureCleanroomBiosExists(const std::string& path) {
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <commdlg.h>
-#include <io.h>
-
-namespace {
-std::string PromptUserForRom(HWND hwndOwner = NULL) {
-    char szFile[MAX_PATH] = "";
-    OPENFILENAMEA ofn;
-    ZeroMemory(&ofn, sizeof(ofn));
-    ofn.lStructSize = sizeof(ofn);
-    ofn.hwndOwner = hwndOwner;
-    ofn.lpstrFile = szFile;
-    ofn.nMaxFile = sizeof(szFile);
-    ofn.lpstrFilter = "Game Boy Advance ROMs (*.gba)\0*.gba\0All Files (*.*)\0*.*\0";
-    ofn.nFilterIndex = 1;
-    ofn.lpstrTitle = "Select Castlevania: Aria of Sorrow (USA) GBA ROM";
-    ofn.Flags = OFN_PATHMUSTEXIST | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR;
-
-    if (GetOpenFileNameA(&ofn)) {
-        return std::string(szFile);
-    }
-    return "";
-}
-
-void ShowErrorMessageBox(const std::string& title, const std::string& message) {
-    MessageBoxA(NULL, message.c_str(), title.c_str(), MB_OK | MB_ICONERROR);
-}
-} // namespace
-#else
-#if !defined(__ANDROID__) && defined(GBARECOMP_RUNTIME_UI)
-#include "launcher_files.h"
-#endif
-namespace {
-std::string PromptUserForRom() {
-#if !defined(__ANDROID__) && defined(GBARECOMP_RUNTIME_UI)
-    if (launcher_native_file_picker_available()) {
-        static const char* const kPatterns[] = {"*.gba"};
-        char buf[4096] = {};
-        if (launcher_pick_file("Select Castlevania: Aria of Sorrow (USA) GBA ROM",
-                               kPatterns, 1, "Game Boy Advance ROMs (*.gba)",
-                               buf, sizeof(buf))) {
-            return std::string(buf);
-        }
-    }
-#endif
-    return "";
-}
-void ShowErrorMessageBox(const std::string& title, const std::string& message) {
-#if defined(__ANDROID__) || defined(GBARECOMP_HAVE_SDL2)
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, title.c_str(), message.c_str(), nullptr);
-#else
-    (void)title; (void)message;
-#endif
-}
-} // namespace
 #endif
 
 namespace {
 // Launcher state — the config, the cleanroom BIOS and its sidecar — belongs
-// next to the executable, not in the working directory. A double-click from
-// Explorer happens to set the cwd to the exe's own folder, which masks the
-// difference entirely; a shortcut with "Start in" set, a Steam entry, or a
-// launch from any other directory does not. Resolving against the cwd then
-// fails to find the saved ROM path, re-prompts with the picker, and litters a
-// fresh aria_config.ini + bios/ + bios.cfg wherever the process started.
+// next to the executable, not in the working directory. See RomPicker::GetExecutableDir.
 std::filesystem::path ExecutableDir(const char* argv0) {
-#if defined(__ANDROID__)
-    const char* internal = SDL_AndroidGetInternalStoragePath();
-    if (internal && *internal) {
-        return std::filesystem::path(internal);
-    }
-#elif defined(_WIN32)
-    std::wstring buf(MAX_PATH, L'\0');
-    for (;;) {
-        const DWORD n = GetModuleFileNameW(nullptr, buf.data(),
-                                           static_cast<DWORD>(buf.size()));
-        if (n == 0) break;                 // fall back to argv[0] below
-        if (n < buf.size()) {
-            buf.resize(n);
-            return std::filesystem::path(buf).parent_path();
-        }
-        buf.resize(buf.size() * 2);        // path longer than the buffer
-    }
-#elif defined(__linux__)
-    std::error_code ec;
-    const auto selfExe = std::filesystem::read_symlink("/proc/self/exe", ec);
-    if (!ec && selfExe.has_parent_path()) {
-        return selfExe.parent_path();
-    }
-#endif
-    if (argv0 && *argv0) {
-        const std::filesystem::path p(argv0);
-        if (p.has_parent_path()) return p.parent_path();
-    }
-    return std::filesystem::current_path();
+    return aria::platform::RomPicker::GetExecutableDir(argv0);
 }
 
-// Absolute form of a user-supplied path, for storing in the config. Falls back
-// to the original spelling rather than losing the value outright.
 std::string ToAbsolute(const std::string& path) {
-    std::error_code ec;
-    std::filesystem::path abs = std::filesystem::weakly_canonical(path, ec);
-    if (ec) abs = std::filesystem::absolute(path, ec);
-    return ec ? path : abs.string();
+    return aria::platform::RomPicker::ToAbsolutePath(path);
+}
+
+void ShowErrorMessageBox(const std::string& title, const std::string& message) {
+    aria::platform::RomPicker::ShowErrorDialog(title, message);
+}
+
+bool PromptForVerifiedRomBlockingFallback(const std::filesystem::path& exeDir,
+                                          std::string& outRomPath,
+                                          aria::core::RomValidationResult& outValidation) {
+    using aria::platform::NativePickerStatus;
+    using aria::platform::RomPicker;
+    const std::filesystem::path staging = exeDir / RomPicker::kAndroidStagingName;
+
+    for (;;) {
+        const auto picked = RomPicker::PickRomNativeBlocking(
+            "Select Castlevania: Aria of Sorrow (USA) GBA ROM", exeDir, staging);
+
+        if (picked.status == NativePickerStatus::Cancelled) {
+            ShowErrorMessageBox(
+                "AriaRecomp - ROM Required",
+                "No ROM file was selected.\n\nAriaRecomp requires a legally dumped ROM of Castlevania: Aria of Sorrow (USA, Game Boy Advance) to run."
+            );
+            return false;
+        }
+        if (picked.status == NativePickerStatus::Unavailable ||
+            picked.status == NativePickerStatus::Error) {
+            const std::string detail = picked.errorMessage.empty()
+                ? "No native file picker is available on this platform."
+                : picked.errorMessage;
+            ShowErrorMessageBox(
+                "AriaRecomp - ROM Required",
+                detail + "\n\nLaunch with --rom <path/to/rom.gba> or place your legally dumped Castlevania: Aria of Sorrow (USA).gba next to the executable."
+            );
+            return false;
+        }
+        if (picked.status != NativePickerStatus::Selected || picked.path.empty()) {
+            return false;
+        }
+
+        const auto validation = aria::core::RomValidator::ValidateFile(picked.path);
+        if (!validation.isValid) {
+            RomPicker::CleanupTemporaryImport(picked.path, picked.isTemporaryImport);
+            ShowErrorMessageBox(
+                "AriaRecomp - Invalid ROM",
+                validation.errorMessage + "\n\nPlease select a valid Castlevania: Aria of Sorrow (USA v1.0) .gba ROM."
+            );
+            continue;
+        }
+
+        std::string finalPath;
+        std::string finalizeErr;
+        if (!RomPicker::FinalizePickedRom(picked.path, picked.isTemporaryImport, exeDir,
+                                          finalPath, finalizeErr)) {
+            RomPicker::CleanupTemporaryImport(picked.path, picked.isTemporaryImport);
+            ShowErrorMessageBox("AriaRecomp - ROM Import Failed", finalizeErr);
+            continue;
+        }
+
+        outRomPath = finalPath;
+        outValidation = validation;
+        return true;
+    }
 }
 
 bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
@@ -1514,7 +1488,7 @@ int main(int argc, char* argv[]) {
 #endif
 
 #ifndef ARIA_RECOMP_VERSION
-#define ARIA_RECOMP_VERSION "0.9.0"
+#define ARIA_RECOMP_VERSION "0.9.1"
 #endif
 
     for (int i = 1; i < argc; ++i) {
@@ -1529,6 +1503,7 @@ int main(int argc, char* argv[]) {
                       << "Usage: aria_recomp [options] [path/to/rom.gba]\n\n"
                       << "Options:\n"
                       << "  --rom <path>       Path to Castlevania: Aria of Sorrow (USA) GBA ROM\n"
+                      << "  --pick-rom         Open the interactive ROM picker before launching\n"
                       << "  --bios <path>      Optional custom GBA BIOS image (cleanroom BIOS is auto-generated)\n"
                       << "  --no-window        Run headlessly without opening a window\n"
                       << "  --frames <N>       Run for N frames and exit (headless/testing)\n"
@@ -1553,6 +1528,7 @@ int main(int argc, char* argv[]) {
     // 1. Load Centralized Configuration
     auto& configSystem = aria::config::ConfigSystem::Get();
     const std::filesystem::path exeDir = ExecutableDir(argv[0]);
+    g_exeDir = exeDir;
     const std::string configPath = (exeDir / "aria_config.ini").string();
     if (std::filesystem::exists(configPath)) {
         configSystem.LoadFromFile(configPath);
@@ -1588,73 +1564,54 @@ int main(int argc, char* argv[]) {
     std::string biosPath = cleanroomBiosPath;
 
     bool romSpecifiedViaCli = false;
+    bool forceRomPicker = configSystem.GetConfig().paths.promptRomPickerOnLaunch;
+    bool headlessNoWindow = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--rom" && i + 1 < argc) {
             romPath = argv[++i];
             romSpecifiedViaCli = true;
+        } else if (arg == "--pick-rom") {
+            forceRomPicker = true;
+        } else if (arg == "--no-window") {
+            headlessNoWindow = true;
         } else if (arg == "--bios" && i + 1 < argc) {
             biosPath = argv[++i];
         } else if (!arg.empty() && arg[0] != '-') {
-            if (arg.ends_with(".gba") || arg.ends_with(".GBA")) {
+            if (aria::platform::RomPicker::IsRomFileName(arg)) {
                 romPath = arg;
                 romSpecifiedViaCli = true;
             }
         }
     }
 
-    // Default fallback if not specified via CLI or config
-    if (romPath.empty() || !std::filesystem::exists(romPath)) {
-        const std::filesystem::path bundled =
-            exeDir / "Castlevania - Aria of Sorrow (USA).gba";
-        if (std::filesystem::exists(bundled)) {
-            romPath = bundled.string();
+    // Auto-discover a verified ROM from standard locations if not specified via CLI or config
+    if (!forceRomPicker && (romPath.empty() || !std::filesystem::exists(romPath))) {
+        const auto candidates = aria::platform::RomPicker::AutoDiscoverRomCandidates(exeDir);
+        for (const auto& cand : candidates) {
+            if (aria::core::RomValidator::ValidateFile(cand.string()).isValid) {
+                romPath = cand.string();
+                break;
+            }
         }
     }
 
 #if defined(__ANDROID__)
-    if (romPath.empty() || !std::filesystem::exists(romPath)) {
-        std::vector<std::filesystem::path> searchDirs;
-        if (const char* internal = SDL_AndroidGetInternalStoragePath(); internal && *internal) {
-            searchDirs.push_back(internal);
-        }
-        if (const char* external = SDL_AndroidGetExternalStoragePath(); external && *external) {
-            searchDirs.push_back(external);
-        }
-        searchDirs.push_back("/sdcard/AriaRecomp");
-        searchDirs.push_back("/sdcard/ROMs/GBA");
-        searchDirs.push_back("/sdcard/Download");
-        searchDirs.push_back("/storage/emulated/0/AriaRecomp");
-        searchDirs.push_back("/storage/emulated/0/ROMs/GBA");
-        searchDirs.push_back("/storage/emulated/0/Download");
-
-        for (const auto& dir : searchDirs) {
-            std::filesystem::path candidate1 = dir / "Castlevania - Aria of Sorrow (USA).gba";
-            std::filesystem::path candidate2 = dir / "cvaos_us.gba";
-            if (std::filesystem::exists(candidate1)) {
-                romPath = candidate1.string();
-                break;
-            }
-            if (std::filesystem::exists(candidate2)) {
-                romPath = candidate2.string();
-                break;
-            }
-        }
-    }
-
-    if (romPath.empty() || !std::filesystem::exists(romPath)) {
-        for (const char* assetName : {"Castlevania - Aria of Sorrow (USA).gba", "cvaos_us.gba"}) {
+    if (!forceRomPicker && (romPath.empty() || !std::filesystem::exists(romPath))) {
+        for (const char* assetName : {aria::platform::RomPicker::kDefaultRomFileName,
+                                      aria::platform::RomPicker::kShortRomFileName}) {
             SDL_RWops* rw = SDL_RWFromFile(assetName, "rb");
             if (rw) {
                 Sint64 size = SDL_RWsize(rw);
                 if (size > 0) {
-                    std::vector<uint8_t> buffer(size);
-                    SDL_RWread(rw, buffer.data(), 1, size);
+                    std::vector<uint8_t> buffer(static_cast<size_t>(size));
+                    SDL_RWread(rw, buffer.data(), 1, static_cast<size_t>(size));
                     SDL_RWclose(rw);
                     std::filesystem::path dest = exeDir / assetName;
                     std::ofstream out(dest, std::ios::binary);
                     if (out.is_open()) {
-                        out.write(reinterpret_cast<const char*>(buffer.data()), buffer.size());
+                        out.write(reinterpret_cast<const char*>(buffer.data()),
+                                  static_cast<std::streamsize>(buffer.size()));
                         out.close();
                         romPath = dest.string();
                         break;
@@ -1667,34 +1624,81 @@ int main(int argc, char* argv[]) {
     }
 #endif
 
-    // If still not found, prompt user with file dialog (for double-click workflow)
-    if (!std::filesystem::exists(romPath)) {
-        std::cout << "[INFO] ROM not found. Prompting user to select Castlevania: Aria of Sorrow ROM...\n";
-        romPath = PromptUserForRom();
-        if (romPath.empty()) {
-            ShowErrorMessageBox(
-                "AriaRecomp - ROM Required",
-                "No ROM file was selected.\n\nAriaRecomp requires a legally dumped ROM of Castlevania: Aria of Sorrow (USA, Game Boy Advance) to run."
-            );
+    aria::core::RomValidationResult validation;
+    std::string pickerNotice;
+    bool needInteractivePicker = forceRomPicker;
+
+    if (!needInteractivePicker) {
+        if (romPath.empty() || !std::filesystem::exists(romPath)) {
+            if (!romPath.empty() && !romSpecifiedViaCli) {
+                pickerNotice = "Previously saved ROM could not be found: " + romPath;
+            }
+            needInteractivePicker = true;
+        } else {
+            std::cout << "[INFO] Validating ROM: " << romPath << "\n";
+            validation = aria::core::RomValidator::ValidateFile(romPath);
+            if (!validation.isValid) {
+                if (romSpecifiedViaCli || headlessNoWindow) {
+                    std::cerr << "[ERROR] " << validation.errorMessage << "\n";
+                    std::cerr << "[FATAL] AriaRecomp requires a verified USA ROM to proceed.\n";
+                    if (!headlessNoWindow) {
+                        ShowErrorMessageBox("AriaRecomp - Invalid ROM", validation.errorMessage);
+                    }
+                    return 1;
+                }
+                pickerNotice = "Previously configured ROM failed checksum validation. Please select a verified USA v1.0 ROM.";
+                needInteractivePicker = true;
+            }
+        }
+    } else {
+        pickerNotice = "Choose a verified Castlevania: Aria of Sorrow (USA v1.0) .gba ROM.";
+    }
+
+    if (needInteractivePicker) {
+        if (headlessNoWindow) {
+            std::cerr << "[ERROR] No valid Castlevania: Aria of Sorrow (USA) ROM found (headless mode: --no-window).\n";
+            std::cerr << "[FATAL] Supply a verified USA ROM with --rom <path> or configure romPath in aria_config.ini.\n";
             return 1;
+        }
+
+        std::cout << "[INFO] ROM not found. Prompting user to select Castlevania: Aria of Sorrow ROM...\n";
+
+        bool pickedOk = false;
+#if defined(GBARECOMP_RUNTIME_UI)
+        {
+            aria::ui::RomPickerUiOptions pickerOpts;
+            pickerOpts.exeDir = exeDir;
+            pickerOpts.initialDir = (!romPath.empty() && std::filesystem::exists(std::filesystem::path(romPath).parent_path()))
+                ? std::filesystem::path(romPath).parent_path()
+                : exeDir;
+            pickerOpts.initialPath = romPath;
+            pickerOpts.initialNotice = pickerNotice;
+            pickerOpts.versionString = ARIA_RECOMP_VERSION;
+
+            const auto uiRes = aria::ui::RunInteractiveRomPickerWindow(pickerOpts);
+            if (uiRes.selected) {
+                romPath = uiRes.romPath;
+                validation = uiRes.validation;
+                pickedOk = true;
+            } else if (uiRes.cancelled) {
+                std::cout << "[INFO] ROM selection cancelled by user.\n";
+                return 1;
+            }
+            // If uiRes.uiUnavailable == true, fall through to native blocking picker below.
+        }
+#endif
+        if (!pickedOk) {
+            if (!PromptForVerifiedRomBlockingFallback(exeDir, romPath, validation)) {
+                return 1;
+            }
         }
     }
 
-    std::cout << "[INFO] Validating ROM: " << romPath << "\n";
-    auto validation = aria::core::RomValidator::ValidateFile(romPath);
-    if (!validation.isValid) {
-        std::cerr << "[ERROR] " << validation.errorMessage << "\n";
-        std::cerr << "[FATAL] AriaRecomp requires a verified USA ROM to proceed.\n";
-        ShowErrorMessageBox("AriaRecomp - Invalid ROM", validation.errorMessage);
-        return 1;
-    }
-
-    // Save verified ROM path to config for future double-click launches
-    // Always store the absolute path: a bare filename resolves against the
-    // working directory, so it would stop resolving the moment the game is
-    // launched from anywhere else — the very case this anchoring exists for.
-    if (!romSpecifiedViaCli) {
+    // Save verified ROM path to config for future launches.
+    // Always store the absolute path so launches from any working directory keep working.
+    if (!romSpecifiedViaCli || forceRomPicker) {
         configSystem.GetConfig().paths.romPath = ToAbsolute(romPath);
+        configSystem.GetConfig().paths.promptRomPickerOnLaunch = false;
         configSystem.SaveToFile(configPath);
     }
 
@@ -1969,6 +1973,7 @@ int main(int argc, char* argv[]) {
             ++i; // skip argument value
             continue;
         }
+        if (arg == "--pick-rom") continue;
         if (arg == romPath || arg == biosPath) continue;
         args.push_back(arg);
     }

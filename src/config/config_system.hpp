@@ -250,6 +250,7 @@ struct PathsConfig {
     std::string romPath;
     std::string biosPath;
     std::string saveDirectory;
+    bool promptRomPickerOnLaunch = false;
 };
 
 struct AriaConfig {

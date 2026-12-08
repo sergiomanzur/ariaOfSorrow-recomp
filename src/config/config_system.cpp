@@ -69,6 +69,7 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
                 if (key == "romPath") m_config.paths.romPath = val;
                 else if (key == "biosPath") m_config.paths.biosPath = val;
                 else if (key == "saveDirectory") m_config.paths.saveDirectory = val;
+                else if (key == "promptRomPickerOnLaunch") m_config.paths.promptRomPickerOnLaunch = (val == "true" || val == "1");
             } else if (currentSection == "Display") {
                 if (key == "windowWidth") m_config.display.windowWidth = std::stoi(val);
                 else if (key == "windowHeight") m_config.display.windowHeight = std::stoi(val);
@@ -210,7 +211,11 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     file << "[Paths]\n";
     file << "romPath = " << m_config.paths.romPath << "\n";
     file << "biosPath = " << m_config.paths.biosPath << "\n";
-    file << "saveDirectory = " << m_config.paths.saveDirectory << "\n\n";
+    file << "saveDirectory = " << m_config.paths.saveDirectory << "\n";
+    if (m_config.paths.promptRomPickerOnLaunch) {
+        file << "promptRomPickerOnLaunch = true\n";
+    }
+    file << "\n";
 
     file << "[Display]\n";
     file << "windowWidth = " << m_config.display.windowWidth << "\n";

@@ -13,6 +13,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.9.1] - 2026-12-07
+
+Cross-platform ROM Picker update bringing first-class interactive ROM selection to **Android**, **Windows**, **Linux**, **Steam Deck**, and **macOS**.
+
+### Added
+- **Cross-Platform Interactive ROM Picker (`src/platform/rom_picker.cpp`, `src/ui/rom_picker_ui.cpp`)**:
+  - Dedicated pre-boot SDL2 / Dear ImGui ROM setup window with live cryptographic SHA-1/MD5 & GBA header validation feedback (detecting compressed `.zip`/`.7z` archives, European `A2CP` / Japanese `A2CJ` revisions, size mismatches, and checksum errors with immediate retry instead of exiting).
+  - **Built-in File Browser**: Touch-, keyboard-, mouse-, and gamepad-navigable directory browser with quick-access roots (App Storage, Downloads, ROMs, Drives/Volumes/SD cards), folder auto-scanning, and manual path input — enabled by default on Steam Deck Gaming Mode (`SteamGamepadUI` / `GAMESCOPE_WAYLAND_DISPLAY`) and Linux systems without a native dialog service.
+  - **Desktop Drag & Drop**: Drag a `.gba` ROM directly onto the ROM picker window on Windows, Linux, and macOS.
+- **Native OS File Picker Backends**:
+  - **Android (Storage Access Framework)**: Added `ACTION_OPEN_DOCUMENT` (with `ACTION_GET_CONTENT` fallback) to `AriaActivity.java` via an async JNI bridge so SDL2 pauses/restores its EGL surface cleanly across Activity transitions; streams picked `content://` URIs into a size-guarded (32 MiB ceiling) staging file on a background thread and atomically moves verified ROMs into app-private internal storage without broad storage permissions.
+  - **Windows**: Upgraded from ANSI `GetOpenFileNameA` (`MAX_PATH`) to Unicode `GetOpenFileNameW` (4096-wchar path buffer, `OFN_NOCHANGEDIR`, with 8.3 short-path fallback for non-ACP paths) and `MessageBoxW`.
+  - **macOS**: Multithread-safe `posix_spawnp` `osascript` native file/alert dialogs plus `_NSGetExecutablePath` support in `GetExecutableDir`.
+  - **Linux**: Multithread-safe `posix_spawnp` supporting `kdialog`, `zenity`, `qarma`, and `yad` with case-insensitive `*.gba *.GBA` filters.
+- **CLI & In-Game ROM Switching**:
+  - Added `--pick-rom` CLI flag to force the interactive ROM picker before launching, and a headless `--no-window` guard so automated runs fail fast instead of blocking on a dialog.
+  - Added **"Select / change GBA ROM..."** and **"Open ROM picker on next launch"** (`[Paths] promptRomPickerOnLaunch`) to both the `Esc` Settings Menu (`System`) and the `F10` Interactive Feature Overlay (`Accessibility & Deck`).
+- **Unit Tests**: Added `tests/test_rom_picker.cpp` (`RomPickerTest`, bringing total C++ test suites to 15) and expanded `tests/test_config.cpp` for `promptRomPickerOnLaunch` roundtrip persistence.
+
+---
+
 ## [0.9.0] - 2026-12-04
 
 First public pre-1.0 multi-platform milestone release for **Windows (x64)**, **Linux (x86_64)**, and **Android (ARM64)**, completing all roadmap phases **P0–P10**.
@@ -70,5 +91,6 @@ First public pre-1.0 multi-platform milestone release for **Windows (x64)**, **L
 
 ---
 
-[Unreleased]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/releases/tag/v0.9.0
