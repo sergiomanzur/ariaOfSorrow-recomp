@@ -359,6 +359,10 @@ namespace cvaos_us {
         constexpr size_t WEAPON_FIRST   = 0x02;
         constexpr size_t WEAPON_LAST    = 0x10;
         constexpr size_t PLAYER_ICON    = 0x11;
+        constexpr size_t TITLE_LOGO     = 0x12; // GameModeTitleScreenUpdate (game_modes.c:962)
+        constexpr size_t TITLE_OVERLAY  = 0x13; // GameModeTitleScreenUpdate (game_modes.c:963)
+        constexpr size_t TITLE_MENU     = 0x14; // TitleScreenMenu_Create    (game_modes.c:1919)
+        constexpr size_t TITLE_FRAME    = 0x15; // TitleScreenFrame_Create   (game_modes.c:2012)
         constexpr size_t OBJECT_FIRST   = 0x1B; // Room enemies & objects (RoomEntity_Spawn)
         constexpr size_t OBJECT_LAST    = 0x48;
         constexpr size_t EFFECT_FIRST   = 0x49;
@@ -394,6 +398,19 @@ namespace cvaos_us {
         static constexpr uint32_t HIT_BOX_SLOT   = 0x73; // 0x557: u8  hit.boxSlot (index into gEntityBoxes)
         static constexpr uint32_t HIT_ON_HIT     = 0x7C; // 0x560: void* onHit callback
         static constexpr uint32_t HIT_ON_HURT    = 0x80; // 0x564: void* onHurt callback
+    };
+
+    // Verified offsets within struct TitleMenuWork (entityData[0x14].ext.titleMenu),
+    // relative to struct EwramData_EntityData base (0x4E4; entity_work.h:3701-3712).
+    struct TitleMenuOffsets {
+        static constexpr uint32_t CURSOR       = 0x18; // 0x4FC: s8  cursor
+        static constexpr uint32_t COUNT        = 0x19; // 0x4FD: u8  count (2 normally, 3 with Extra)
+        static constexpr uint32_t CONFIRMED    = 0x1A; // 0x4FE: u8  confirmed (1 = fading out)
+        static constexpr uint32_t FIRST        = 0x1C; // 0x500: u8  first (0 = main page, 3 = extra page)
+        static constexpr uint32_t EXTRA_COUNT  = 0x1D; // 0x501: s8  extraCount
+        static constexpr uint32_t SLIDING      = 0x1E; // 0x502: u8  sliding
+        static constexpr uint32_t SLIDE_PHASE  = 0x1F; // 0x503: u8  slidePhase
+        static constexpr uint32_t SLIDE_OFFSET = 0x20; // 0x504: s32 slideOffset (16.16)
     };
 
     // EntityHit.flags bitmasks (include/constants/hit_flags.h)
@@ -538,6 +555,10 @@ namespace cvaos_us {
         constexpr uint32_t BG_CMD_BUFFER_WRITE_STRING_DUP = 0x0800148Cu;
         constexpr uint32_t GAME_MODE_DEBUG_UPDATE         = 0x08002454u;
         constexpr uint32_t GAME_MODE_DEBUG_EXIT_UPDATE    = 0x08002588u;
+        constexpr uint32_t GAME_MODE_TITLE_SCREEN_UPDATE  = 0x0800312Cu;
+        constexpr uint32_t TITLE_SCREEN_MENU_DRAW         = 0x0800427Cu;
+        constexpr uint32_t TITLE_SCREEN_MENU_UPDATE       = 0x0800432Cu;
+        constexpr uint32_t TITLE_SCREEN_MENU_CREATE       = 0x080043CCu;
         constexpr uint32_t GAME_MODE_SOUL_TRADE_MENU      = 0x0800A3A4u;
         constexpr uint32_t ROOM_ENTITY_SPAWN              = 0x0800F1FCu;
         constexpr uint32_t ROOM_ENTITY_SPAWN_VISIBLE_X    = 0x0800F4F8u;

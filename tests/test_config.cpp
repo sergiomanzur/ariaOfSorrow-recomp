@@ -12,9 +12,25 @@ void TestDefaultConfig() {
     assert(cfg.GetConfig().display.windowWidth == 960);
     assert(cfg.GetConfig().display.windowHeight == 640);
     assert(cfg.GetConfig().display.vsync == true);
+    assert(cfg.GetConfig().display.integerScaling == false);
+    assert(cfg.GetConfig().display.aspectRatio == aria::config::AspectRatioMode::Widescreen_16_9);
+    assert(cfg.GetConfig().display.screenScaleMode == aria::config::ScreenScaleMode::FitScreen);
+    assert(cfg.GetConfig().controls.analogToDpad == true);
+    assert(std::fabs(cfg.GetConfig().controls.analogDeadzone - 0.25f) < 0.001f);
+#if defined(__ANDROID__)
+    assert(cfg.GetConfig().controls.touchControlsMode == aria::config::TouchControlsMode::Auto);
+    assert(cfg.GetConfig().controls.showTouchControls == true);
+    assert(cfg.GetConfig().paths.showLauncherOnLaunch == true);
+#else
+    assert(cfg.GetConfig().controls.touchControlsMode == aria::config::TouchControlsMode::AlwaysOff);
+    assert(cfg.GetConfig().controls.showTouchControls == false);
+    assert(cfg.GetConfig().paths.showLauncherOnLaunch == false);
+#endif
     assert(cfg.GetConfig().audio.mode == aria::config::AudioMode::Authentic);
     assert(cfg.GetConfig().audio.musicVolume == 1.0f);
     assert(cfg.GetConfig().audio.sfxVolume == 1.0f);
+    assert(cfg.GetConfig().audio.launcherMusic == true);
+    assert(std::fabs(cfg.GetConfig().audio.launcherMusicVolume - 0.70f) < 0.001f);
     assert(cfg.GetConfig().audio.replacementMusicPack == "default_ost");
     assert(cfg.GetConfig().gameplay.showEnemyHpBars == false);
     assert(cfg.GetConfig().gameplay.showEnemyWeaknesses == false);
@@ -54,10 +70,18 @@ void TestConfigSaveLoadRoundtrip() {
 
     // Modify values across Display, Audio, Gameplay, and Developer sections
     cfg.GetConfig().paths.promptRomPickerOnLaunch = true;
+    cfg.GetConfig().paths.showLauncherOnLaunch = true;
     cfg.GetConfig().display.windowWidth = 1920;
     cfg.GetConfig().display.windowHeight = 1080;
     cfg.GetConfig().display.targetRefreshRate = 144;
     cfg.GetConfig().display.frameInterpolation = true;
+    cfg.GetConfig().display.integerScaling = true;
+    cfg.GetConfig().display.aspectRatio = aria::config::AspectRatioMode::Authentic_3_2;
+    cfg.GetConfig().display.screenScaleMode = aria::config::ScreenScaleMode::FillStretch;
+    cfg.GetConfig().controls.analogToDpad = false;
+    cfg.GetConfig().controls.analogDeadzone = 0.40f;
+    cfg.GetConfig().controls.touchControlsMode = aria::config::TouchControlsMode::AlwaysOn;
+    cfg.GetConfig().controls.showTouchControls = true;
     cfg.GetConfig().graphics.enableHdPack = true;
     cfg.GetConfig().graphics.activeHdPackName = "gothic_4x";
     cfg.GetConfig().graphics.hdPacksDirectory = "custom_hd_packs";
@@ -74,6 +98,8 @@ void TestConfigSaveLoadRoundtrip() {
     cfg.GetConfig().audio.mode = aria::config::AudioMode::Replacement;
     cfg.GetConfig().audio.musicVolume = 0.65f;
     cfg.GetConfig().audio.sfxVolume = 0.9f;
+    cfg.GetConfig().audio.launcherMusic = false;
+    cfg.GetConfig().audio.launcherMusicVolume = 0.45f;
     cfg.GetConfig().audio.replacementMusicPack = "orchestral_ost";
     cfg.GetConfig().audio.enableCompressedAudio = false;
     cfg.GetConfig().gameplay.fastText = true;
@@ -137,10 +163,18 @@ void TestConfigSaveLoadRoundtrip() {
     assert(loaded);
 
     assert(cfg.GetConfig().paths.promptRomPickerOnLaunch == true);
+    assert(cfg.GetConfig().paths.showLauncherOnLaunch == true);
     assert(cfg.GetConfig().display.windowWidth == 1920);
     assert(cfg.GetConfig().display.windowHeight == 1080);
     assert(cfg.GetConfig().display.targetRefreshRate == 144);
     assert(cfg.GetConfig().display.frameInterpolation == true);
+    assert(cfg.GetConfig().display.integerScaling == true);
+    assert(cfg.GetConfig().display.aspectRatio == aria::config::AspectRatioMode::Authentic_3_2);
+    assert(cfg.GetConfig().display.screenScaleMode == aria::config::ScreenScaleMode::FillStretch);
+    assert(cfg.GetConfig().controls.analogToDpad == false);
+    assert(std::fabs(cfg.GetConfig().controls.analogDeadzone - 0.40f) < 0.001f);
+    assert(cfg.GetConfig().controls.touchControlsMode == aria::config::TouchControlsMode::AlwaysOn);
+    assert(cfg.GetConfig().controls.showTouchControls == true);
     assert(cfg.GetConfig().graphics.enableHdPack == true);
     assert(cfg.GetConfig().graphics.activeHdPackName == "gothic_4x");
     assert(cfg.GetConfig().graphics.hdPacksDirectory == "custom_hd_packs");
@@ -157,6 +191,8 @@ void TestConfigSaveLoadRoundtrip() {
     assert(cfg.GetConfig().audio.mode == aria::config::AudioMode::Replacement);
     assert(std::fabs(cfg.GetConfig().audio.musicVolume - 0.65f) < 0.001f);
     assert(std::fabs(cfg.GetConfig().audio.sfxVolume - 0.9f) < 0.001f);
+    assert(cfg.GetConfig().audio.launcherMusic == false);
+    assert(std::fabs(cfg.GetConfig().audio.launcherMusicVolume - 0.45f) < 0.001f);
     assert(cfg.GetConfig().audio.replacementMusicPack == "orchestral_ost");
     assert(cfg.GetConfig().audio.enableCompressedAudio == false);
     assert(cfg.GetConfig().gameplay.fastText == true);

@@ -13,6 +13,9 @@ struct RomPickerUiOptions {
     std::string initialPath;
     std::string initialNotice;
     std::string versionString;
+    bool launcherMode = false;       // Full launcher screen (Start Game + Select ROM + Quick Settings + Music)
+    bool prevalidatedRom = false;    // True if initialPath is already verified USA v1.0
+    aria::core::RomValidationResult initialValidation;
 };
 
 struct RomPickerUiResult {

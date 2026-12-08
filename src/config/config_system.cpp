@@ -70,6 +70,7 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
                 else if (key == "biosPath") m_config.paths.biosPath = val;
                 else if (key == "saveDirectory") m_config.paths.saveDirectory = val;
                 else if (key == "promptRomPickerOnLaunch") m_config.paths.promptRomPickerOnLaunch = (val == "true" || val == "1");
+                else if (key == "showLauncherOnLaunch") m_config.paths.showLauncherOnLaunch = (val == "true" || val == "1");
             } else if (currentSection == "Display") {
                 if (key == "windowWidth") m_config.display.windowWidth = std::stoi(val);
                 else if (key == "windowHeight") m_config.display.windowHeight = std::stoi(val);
@@ -79,6 +80,7 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
                 else if (key == "targetRefreshRate") m_config.display.targetRefreshRate = std::stoi(val);
                 else if (key == "frameInterpolation") m_config.display.frameInterpolation = (val == "true" || val == "1");
                 else if (key == "integerScaling") m_config.display.integerScaling = (val == "true" || val == "1");
+                else if (key == "screenScaleMode") m_config.display.screenScaleMode = static_cast<ScreenScaleMode>(std::clamp(std::stoi(val), 0, 2));
                 else if (key == "aspectRatio") m_config.display.aspectRatio = static_cast<AspectRatioMode>(std::stoi(val));
                 else if (key == "colorMode") m_config.display.colorMode = static_cast<ColorCorrectionMode>(std::stoi(val));
                 else if (key == "displayFilter") m_config.display.displayFilter = static_cast<DisplayFilter>(std::stoi(val));
@@ -108,7 +110,25 @@ bool ConfigSystem::LoadFromFile(const std::string& configPath) {
                 else if (key == "sfxVolume") m_config.audio.sfxVolume = std::stof(val);
                 else if (key == "muteOnUnfocused") m_config.audio.muteOnUnfocused = (val == "true" || val == "1");
                 else if (key == "enableCompressedAudio") m_config.audio.enableCompressedAudio = (val == "true" || val == "1");
+                else if (key == "launcherMusic") m_config.audio.launcherMusic = (val == "true" || val == "1");
+                else if (key == "launcherMusicVolume") m_config.audio.launcherMusicVolume = std::clamp(std::stof(val), 0.0f, 1.0f);
                 else if (key == "replacementMusicPack") m_config.audio.replacementMusicPack = val;
+            } else if (currentSection == "Controls") {
+                if (key == "touchControlsMode") {
+                    m_config.controls.touchControlsMode =
+                        static_cast<TouchControlsMode>(std::clamp(std::stoi(val), 0, 2));
+                    m_config.controls.showTouchControls =
+                        (m_config.controls.touchControlsMode != TouchControlsMode::AlwaysOff);
+                } else if (key == "showTouchControls") {
+                    m_config.controls.showTouchControls = (val == "true" || val == "1");
+                    // Only migrate legacy boolean if touchControlsMode wasn't explicitly written.
+                    if (!m_config.controls.showTouchControls) {
+                        m_config.controls.touchControlsMode = TouchControlsMode::AlwaysOff;
+                    }
+                } else if (key == "analogToDpad") m_config.controls.analogToDpad = (val == "true" || val == "1");
+                else if (key == "analogDeadzone") m_config.controls.analogDeadzone = std::clamp(std::stof(val), 0.08f, 0.85f);
+                else if (key == "vibration") m_config.controls.vibration = (val == "true" || val == "1");
+                else if (key == "glyphStyle") m_config.controls.glyphStyle = static_cast<GlyphStyle>(std::clamp(std::stoi(val), 0, 5));
             } else if (currentSection == "Gameplay") {
                 if (key == "enableQuickLoadouts") m_config.gameplay.enableQuickLoadouts = (val == "true" || val == "1");
                 else if (key == "quickLoadoutSlots") m_config.gameplay.quickLoadoutSlots = std::stoi(val);
@@ -215,6 +235,7 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     if (m_config.paths.promptRomPickerOnLaunch) {
         file << "promptRomPickerOnLaunch = true\n";
     }
+    file << "showLauncherOnLaunch = " << (m_config.paths.showLauncherOnLaunch ? "true" : "false") << "\n";
     file << "\n";
 
     file << "[Display]\n";
@@ -226,6 +247,7 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     file << "targetRefreshRate = " << m_config.display.targetRefreshRate << "\n";
     file << "frameInterpolation = " << (m_config.display.frameInterpolation ? "true" : "false") << "\n";
     file << "integerScaling = " << (m_config.display.integerScaling ? "true" : "false") << "\n";
+    file << "screenScaleMode = " << static_cast<int>(m_config.display.screenScaleMode) << "\n";
     file << "aspectRatio = " << static_cast<int>(m_config.display.aspectRatio) << "\n";
     file << "colorMode = " << static_cast<int>(m_config.display.colorMode) << "\n";
     file << "displayFilter = " << static_cast<int>(m_config.display.displayFilter) << "\n\n";
@@ -257,7 +279,17 @@ bool ConfigSystem::SaveToFile(const std::string& configPath) const {
     file << "sfxVolume = " << m_config.audio.sfxVolume << "\n";
     file << "muteOnUnfocused = " << (m_config.audio.muteOnUnfocused ? "true" : "false") << "\n";
     file << "enableCompressedAudio = " << (m_config.audio.enableCompressedAudio ? "true" : "false") << "\n";
+    file << "launcherMusic = " << (m_config.audio.launcherMusic ? "true" : "false") << "\n";
+    file << "launcherMusicVolume = " << m_config.audio.launcherMusicVolume << "\n";
     file << "replacementMusicPack = " << m_config.audio.replacementMusicPack << "\n\n";
+
+    file << "[Controls]\n";
+    file << "touchControlsMode = " << static_cast<int>(m_config.controls.touchControlsMode) << "\n";
+    file << "showTouchControls = " << (m_config.controls.touchControlsMode != TouchControlsMode::AlwaysOff ? "true" : "false") << "\n";
+    file << "analogToDpad = " << (m_config.controls.analogToDpad ? "true" : "false") << "\n";
+    file << "analogDeadzone = " << m_config.controls.analogDeadzone << "\n";
+    file << "vibration = " << (m_config.controls.vibration ? "true" : "false") << "\n";
+    file << "glyphStyle = " << static_cast<int>(m_config.controls.glyphStyle) << "\n\n";
 
     file << "[Gameplay]\n";
     file << "enableQuickLoadouts = " << (m_config.gameplay.enableQuickLoadouts ? "true" : "false") << "\n";

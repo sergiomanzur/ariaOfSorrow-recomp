@@ -83,6 +83,10 @@ recomp_master_misses_*.toml.frag
 !/assets/backgrounds/
 !/assets/backgrounds/*
 !/assets/backgrounds/*.bin
+!/assets/img/
+!/assets/img/launcher_emblem.png
+!/assets/music/
+!/assets/music/launcher_theme.ogg
 
 # Temporary, scratch, and backup files
 *.bak

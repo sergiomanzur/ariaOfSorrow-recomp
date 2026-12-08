@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(AriaRecomp VERSION 0.9.1 LANGUAGES C CXX)
+project(AriaRecomp VERSION 0.9.2 LANGUAGES C CXX)
 
 add_compile_definitions(ARIA_RECOMP_VERSION="${PROJECT_VERSION}")
 
@@ -91,6 +91,7 @@ add_library(aria_core STATIC
     src/platform/diagnostics.cpp
     src/platform/rom_picker.cpp
     src/state/save_state_browser.cpp
+    src/ui/title_settings_menu.cpp
 )
 target_link_libraries(aria_core PUBLIC Threads::Threads)
 if(WIN32)
@@ -176,6 +177,7 @@ if(GBARECOMP_RUNTIME_UI_ROOT AND
         src/ui/rom_picker_ui.cpp
         src/ui/save_state_browser_ui.cpp
         src/ui/castle_tracker_ui.cpp
+        src/ui/title_settings_menu_ui.cpp
         src/graphics/display_filters.cpp
         src/graphics/hd_ui_system.cpp
         src/graphics/hd_background_system.cpp
@@ -327,4 +329,8 @@ add_test(NAME CastleTrackerTest COMMAND test_castle_tracker)
 add_executable(test_rom_picker tests/test_rom_picker.cpp)
 target_link_libraries(test_rom_picker PRIVATE aria_core)
 add_test(NAME RomPickerTest COMMAND test_rom_picker)
+
+add_executable(test_title_menu tests/test_title_menu.cpp)
+target_link_libraries(test_title_menu PRIVATE aria_core)
+add_test(NAME TitleMenuTest COMMAND test_title_menu)
 endif()

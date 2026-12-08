@@ -33,10 +33,22 @@ PATCHES: tuple[SubmodulePatch, ...] = (
         summary="Invoke opts.framebuffer_post_process in both windowed present loops",
     ),
     SubmodulePatch(
+        submodule="third_party/gbarecomp",
+        patch_file="patches/gbarecomp-0002-handheld-l3r3-fullscreen-touch.patch",
+        base_commit="19ecf46aca5f306620e56f942e8e49a958320a14",
+        summary="Add left analog stick movement, L3+R3 settings toggle, live fullscreen/fit & auto touch-controls, and presentation rect query",
+    ),
+    SubmodulePatch(
         submodule="third_party/recomp-ui",
         patch_file="patches/recomp-ui-0001-android-launcher-files-guard.patch",
         base_commit="028fa5c238265090a6596d1256168bb0b69b0e60",
         summary="Guard Linux zenity/kdialog file pickers with !defined(__ANDROID__)",
+    ),
+    SubmodulePatch(
+        submodule="third_party/recomp-ui",
+        patch_file="patches/recomp-ui-0002-android-font-scale-scrolling.patch",
+        base_commit="028fa5c238265090a6596d1256168bb0b69b0e60",
+        summary="Scale child-panel fonts and add D-pad auto-scroll & touch-drag scrolling on Android",
     ),
 )
 

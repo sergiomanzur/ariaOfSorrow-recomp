@@ -26,6 +26,8 @@
 #include "state/save_state_browser.hpp"
 #include "symbols/cvaos_symbols.hpp"
 #include "ui/settings_rows.hpp"
+#include "ui/title_settings_menu.hpp"
+#include "host_window.h"
 #include "runtime.h"
 #include "runtime_arm.h"
 #include "runtime_bus_bridge.h"
@@ -42,6 +44,7 @@
 #include "ui/feature_overlay.hpp"
 #include "ui/rom_picker_ui.hpp"
 #include "ui/save_state_browser_ui.hpp"
+#include "ui/title_settings_menu_ui.hpp"
 #endif
 #endif
 
@@ -64,6 +67,7 @@
 extern "C" int g_ws_pillarbox;
 extern "C" int g_ws_pillarbox_left;
 extern "C" int g_ws_pillarbox_right;
+extern "C" unsigned g_ws_view_width;
 extern "C" int (*g_ws_tilemap_provider)(int bg, int hw_x, int screen_y, uint16_t* out_entry);
 
 static std::vector<uint8_t> g_romBuffer;
@@ -112,6 +116,23 @@ void AriaExtendedViewFrame(const gbarecomp::ExtendedViewFrameInfo* frame) {
 
 void AriaFunctionEntryHook(uint32_t entryPc) {
     using namespace aria::symbols::cvaos_us;
+
+    // Verified GameModeTitleScreenUpdate (0x0800312C): handles the "SETTINGS"
+    // third option below "SOUL TRADE" on the Title Screen menu.
+    if (entryPc == Functions::GAME_MODE_TITLE_SCREEN_UPDATE &&
+        g_activeEwram && g_activeEwramSize >= 0x20000) {
+        const uint16_t bldY = bus_read_u16(ADDR_DISPLAY_BLDY);
+#if defined(GBARECOMP_RUNTIME_UI)
+        const bool uiOpen = gbarecomp::HostWindow::is_active_runtime_ui_open();
+        if (aria::ui::TitleSettingsMenu::Get().OnTitleScreenUpdate(
+                g_activeEwram, g_activeEwramSize, bldY, uiOpen)) {
+            gbarecomp::HostWindow::request_open_active_runtime_ui();
+        }
+#else
+        aria::ui::TitleSettingsMenu::Get().OnTitleScreenUpdate(
+            g_activeEwram, g_activeEwramSize, bldY, false);
+#endif
+    }
 
     if (entryPc == Functions::ENEMY_DROP_REWARDS && g_activeEwram && g_activeEwramSize >= 0x20000) {
         auto& qol = aria::gameplay::QolSystem::Get();
@@ -313,6 +334,33 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
     g_activeEwram = ewram;
     g_activeEwramSize = ewramSize;
     g_inEnemyDropRewards = false;
+    // gbarecomp::run_game() resets process-wide hooks on startup (runtime.cpp:1147-1158);
+    // keep AriaRecomp's function-entry and widescreen tilemap hooks installed every frame.
+    if (!g_runtime_fn_entry_hook) {
+        g_runtime_fn_entry_hook = AriaFunctionEntryHook;
+    }
+    if (!g_ws_tilemap_provider) {
+        g_ws_tilemap_provider = &AriaTilemapProviderCallback;
+    }
+    aria::ui::TitleSettingsMenu::Get().SyncFromFrame(ewram, ewramSize);
+
+    // Persist in-game View Mode toggles (240 Native 3:2 <-> 284 16:9 Widescreen) across restarts.
+    {
+        static unsigned s_lastSyncedViewWidth = 0;
+        const unsigned curWidth = g_ws_view_width;
+        if (curWidth >= 240u) {
+            if (s_lastSyncedViewWidth != 0u && curWidth != s_lastSyncedViewWidth) {
+                auto& dCfg = aria::config::ConfigSystem::Get().GetConfig().display;
+                dCfg.aspectRatio = (curWidth > 240u)
+                    ? aria::config::AspectRatioMode::Widescreen_16_9
+                    : aria::config::AspectRatioMode::Authentic_3_2;
+#if defined(GBARECOMP_RUNTIME_UI)
+                aria::ui::SaveAndPushConfig();
+#endif
+            }
+            s_lastSyncedViewWidth = curWidth;
+        }
+    }
 
     if (g_luckTemporarilyModified) {
         int16_t* luckPtr = reinterpret_cast<int16_t*>(
@@ -650,8 +698,12 @@ void AriaImGuiOverlayRender() {
         ImGui::PopStyleColor(2);
     }
 
+    const bool inGameMode = g_activeEwram && g_activeEwramSize >= 0x20000 &&
+        g_activeEwram[aria::symbols::cvaos_us::Ewram::GAME_MODE] ==
+            static_cast<uint8_t>(aria::symbols::cvaos_us::TopGameMode::InGame);
+
     // 2. Transparent Mini-Map Overlay
-    if (qol.IsTransparentMiniMapEnabled() && g_activeEwram && g_activeEwramSize >= 0x20000) {
+    if (inGameMode && qol.IsTransparentMiniMapEnabled()) {
         int playerX = 0, playerY = 0;
         std::vector<aria::gameplay::MiniMapCell> cells;
         qol.QueryLocalMiniMap(g_activeEwram, g_activeEwramSize, playerX, playerY, cells);
@@ -702,7 +754,7 @@ void AriaImGuiOverlayRender() {
     }
 
     // 3. Enemy Soul Indicator Badge
-    if (qol.IsEnemySoulIndicatorsEnabled() && g_activeEwram && g_activeEwramSize >= 0x20000) {
+    if (inGameMode && qol.IsEnemySoulIndicatorsEnabled()) {
         ImGui::SetNextWindowPos(ImVec2(16.0f, displayH - 16.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
         ImGui::SetNextWindowBgAlpha(0.75f);
         ImGuiWindowFlags soulFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
@@ -758,17 +810,28 @@ void AriaImGuiOverlayRender() {
 
     // 4. Authentic Physical Display Filter, Combat Overlays & HD Vector Typography
     auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
-    int baseW = (cfg.display.aspectRatio == aria::config::AspectRatioMode::Widescreen_16_9) ? kView16x9Width : 240;
+    int baseW = (g_ws_view_width >= 240u && g_ws_view_width <= 480u)
+        ? static_cast<int>(g_ws_view_width)
+        : ((cfg.display.aspectRatio == aria::config::AspectRatioMode::Widescreen_16_9) ? kView16x9Width : 240);
     int baseH = 160;
 
-    float scale = std::min(displayW / static_cast<float>(baseW), displayH / static_cast<float>(baseH));
-    if (cfg.display.integerScaling) {
-        scale = std::max(1.0f, std::floor(scale));
+    float vpX = 0.0f, vpY = 0.0f, vpW = displayW, vpH = displayH;
+    int rectX = 0, rectY = 0, rectW = 0, rectH = 0;
+    if (gbarecomp::HostWindow::get_active_presentation_rect(&rectX, &rectY, &rectW, &rectH)) {
+        vpX = static_cast<float>(rectX);
+        vpY = static_cast<float>(rectY);
+        vpW = static_cast<float>(rectW);
+        vpH = static_cast<float>(rectH);
+    } else {
+        float scale = std::min(displayW / static_cast<float>(baseW), displayH / static_cast<float>(baseH));
+        if (cfg.display.integerScaling) {
+            scale = std::max(1.0f, std::floor(scale));
+        }
+        vpW = baseW * scale;
+        vpH = baseH * scale;
+        vpX = (displayW - vpW) * 0.5f;
+        vpY = (displayH - vpH) * 0.5f;
     }
-    float vpW = baseW * scale;
-    float vpH = baseH * scale;
-    float vpX = (displayW - vpW) * 0.5f;
-    float vpY = (displayH - vpH) * 0.5f;
 
     ImDrawList* bgDrawList = ImGui::GetBackgroundDrawList();
     ImDrawList* fgDrawList = ImGui::GetForegroundDrawList();
@@ -805,6 +868,10 @@ void AriaImGuiOverlayRender() {
             fgDrawList, vpX, vpY, vpW, vpH, baseW, baseH, g_currentFrameCount,
             cfg.graphics.hdFonts, cfg.graphics.hdDialogueBox);
     }
+
+    aria::ui::RenderTitleSettingsMenuOverlay(
+        vpX, vpY, vpW, vpH, baseW, baseH,
+        gbarecomp::HostWindow::is_active_runtime_ui_open());
 
     // 5. Interactive Quick Feature Overlay [F10], Performance Profiler [F11], Visual Save-State Browser [F12], Interactive Castle Map [N / Shift+M], and Achievement Toasts
     aria::ui::PollInGameRomPicker(g_exeDir);
@@ -1488,7 +1555,7 @@ int main(int argc, char* argv[]) {
 #endif
 
 #ifndef ARIA_RECOMP_VERSION
-#define ARIA_RECOMP_VERSION "0.9.1"
+#define ARIA_RECOMP_VERSION "0.9.2"
 #endif
 
     for (int i = 1; i < argc; ++i) {
@@ -1503,6 +1570,7 @@ int main(int argc, char* argv[]) {
                       << "Usage: aria_recomp [options] [path/to/rom.gba]\n\n"
                       << "Options:\n"
                       << "  --rom <path>       Path to Castlevania: Aria of Sorrow (USA) GBA ROM\n"
+                      << "  --launcher         Open the AriaRecomp launcher before starting the game\n"
                       << "  --pick-rom         Open the interactive ROM picker before launching\n"
                       << "  --bios <path>      Optional custom GBA BIOS image (cleanroom BIOS is auto-generated)\n"
                       << "  --no-window        Run headlessly without opening a window\n"
@@ -1537,6 +1605,11 @@ int main(int argc, char* argv[]) {
         std::cout << "[INFO] Configuration file not found, creating default config.\n";
         configSystem.SaveToFile(configPath);
     }
+#if defined(GBARECOMP_RUNTIME_UI)
+    // Register configPath early so Quick Settings and ROM changes inside the Launcher
+    // persist to the exact user config file instead of the working directory.
+    aria::ui::SetConfigSavePath(configPath);
+#endif
 
     // 2. Ensure Cleanroom Non-Copyrighted BIOS Exists Automatically
     const std::string cleanroomBiosPath =
@@ -1565,6 +1638,7 @@ int main(int argc, char* argv[]) {
 
     bool romSpecifiedViaCli = false;
     bool forceRomPicker = configSystem.GetConfig().paths.promptRomPickerOnLaunch;
+    bool forceLauncher = false;
     bool headlessNoWindow = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
@@ -1573,6 +1647,8 @@ int main(int argc, char* argv[]) {
             romSpecifiedViaCli = true;
         } else if (arg == "--pick-rom") {
             forceRomPicker = true;
+        } else if (arg == "--launcher") {
+            forceLauncher = true;
         } else if (arg == "--no-window") {
             headlessNoWindow = true;
         } else if (arg == "--bios" && i + 1 < argc) {
@@ -1626,18 +1702,19 @@ int main(int argc, char* argv[]) {
 
     aria::core::RomValidationResult validation;
     std::string pickerNotice;
-    bool needInteractivePicker = forceRomPicker;
+    bool hasValidRom = false;
 
-    if (!needInteractivePicker) {
+    if (!forceRomPicker) {
         if (romPath.empty() || !std::filesystem::exists(romPath)) {
             if (!romPath.empty() && !romSpecifiedViaCli) {
                 pickerNotice = "Previously saved ROM could not be found: " + romPath;
             }
-            needInteractivePicker = true;
         } else {
             std::cout << "[INFO] Validating ROM: " << romPath << "\n";
             validation = aria::core::RomValidator::ValidateFile(romPath);
-            if (!validation.isValid) {
+            if (validation.isValid) {
+                hasValidRom = true;
+            } else {
                 if (romSpecifiedViaCli || headlessNoWindow) {
                     std::cerr << "[ERROR] " << validation.errorMessage << "\n";
                     std::cerr << "[FATAL] AriaRecomp requires a verified USA ROM to proceed.\n";
@@ -1647,21 +1724,27 @@ int main(int argc, char* argv[]) {
                     return 1;
                 }
                 pickerNotice = "Previously configured ROM failed checksum validation. Please select a verified USA v1.0 ROM.";
-                needInteractivePicker = true;
             }
         }
     } else {
         pickerNotice = "Choose a verified Castlevania: Aria of Sorrow (USA v1.0) .gba ROM.";
     }
 
-    if (needInteractivePicker) {
+    const bool showStartupLauncher =
+        !headlessNoWindow &&
+        (forceLauncher || (!romSpecifiedViaCli && configSystem.GetConfig().paths.showLauncherOnLaunch));
+    const bool needInteractiveUi = forceRomPicker || !hasValidRom || showStartupLauncher;
+
+    if (needInteractiveUi) {
         if (headlessNoWindow) {
             std::cerr << "[ERROR] No valid Castlevania: Aria of Sorrow (USA) ROM found (headless mode: --no-window).\n";
             std::cerr << "[FATAL] Supply a verified USA ROM with --rom <path> or configure romPath in aria_config.ini.\n";
             return 1;
         }
 
-        std::cout << "[INFO] ROM not found. Prompting user to select Castlevania: Aria of Sorrow ROM...\n";
+        std::cout << (showStartupLauncher
+                          ? "[INFO] Opening AriaRecomp Launcher...\n"
+                          : "[INFO] ROM not found. Prompting user to select Castlevania: Aria of Sorrow ROM...\n");
 
         bool pickedOk = false;
 #if defined(GBARECOMP_RUNTIME_UI)
@@ -1674,6 +1757,13 @@ int main(int argc, char* argv[]) {
             pickerOpts.initialPath = romPath;
             pickerOpts.initialNotice = pickerNotice;
             pickerOpts.versionString = ARIA_RECOMP_VERSION;
+#if defined(__ANDROID__)
+            pickerOpts.launcherMode = true;
+#else
+            pickerOpts.launcherMode = showStartupLauncher || !forceRomPicker;
+#endif
+            pickerOpts.prevalidatedRom = hasValidRom && !forceRomPicker;
+            pickerOpts.initialValidation = validation;
 
             const auto uiRes = aria::ui::RunInteractiveRomPickerWindow(pickerOpts);
             if (uiRes.selected) {
@@ -1681,13 +1771,13 @@ int main(int argc, char* argv[]) {
                 validation = uiRes.validation;
                 pickedOk = true;
             } else if (uiRes.cancelled) {
-                std::cout << "[INFO] ROM selection cancelled by user.\n";
-                return 1;
+                std::cout << "[INFO] Launcher / ROM selection cancelled by user.\n";
+                return 0;
             }
             // If uiRes.uiUnavailable == true, fall through to native blocking picker below.
         }
 #endif
-        if (!pickedOk) {
+        if (!pickedOk && !hasValidRom) {
             if (!PromptForVerifiedRomBlockingFallback(exeDir, romPath, validation)) {
                 return 1;
             }
@@ -1927,6 +2017,19 @@ int main(int argc, char* argv[]) {
     opts.ewram_frame_write = AriaEwramFrameWrite;
     opts.custom_tcp_cmd = AriaCustomTcpCommand;
     opts.framebuffer_post_process = AriaFramebufferPostProcess;
+    gbarecomp::HostWindow::set_active_touch_controls_mode(
+        static_cast<int>(configSystem.GetConfig().controls.touchControlsMode));
+    gbarecomp::HostWindow::set_active_analog_to_dpad(
+        configSystem.GetConfig().controls.analogToDpad);
+    gbarecomp::HostWindow::set_active_analog_deadzone(
+        configSystem.GetConfig().controls.analogDeadzone);
+    gbarecomp::HostWindow::set_active_screen_fit_mode(
+        static_cast<int>(configSystem.GetConfig().display.screenScaleMode));
+    gbarecomp::HostWindow::set_active_integer_scaling(
+        configSystem.GetConfig().display.integerScaling);
+#if defined(__ANDROID__)
+    opts.ui_touch_friendly = true;
+#endif
 #if defined(GBARECOMP_RUNTIME_UI)
     opts.imgui_overlay_render = AriaImGuiOverlayRender;
     aria::ui::SetConfigSavePath(configPath);
@@ -1973,7 +2076,7 @@ int main(int argc, char* argv[]) {
             ++i; // skip argument value
             continue;
         }
-        if (arg == "--pick-rom") continue;
+        if (arg == "--pick-rom" || arg == "--launcher") continue;
         if (arg == romPath || arg == biosPath) continue;
         args.push_back(arg);
     }

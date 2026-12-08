@@ -43,7 +43,7 @@ Recompilation is a different engineering approach from emulation, not a strictly
 
 **Working today, verified during development:**
 - **Full Static Recompilation (Decomp Symbol Overlay)**: 51,543 emitted C++ functions (seeded by 3,635 named functions and 303 named data symbols from the 100% byte-matching [`LoadsOfBytes/cvaos-decomp`](https://github.com/LoadsOfBytes/cvaos-decomp) ELF), 362,677 static interior resume points, **0 cartridge/RAM runtime misses**, and live TCP debugger symbol resolution.
-- **Display & Aspect Ratio**: Authentic Game Boy Advance **3:2 (240×160)** resolution rendered by default at **960×640** (4× integer scale), plus selectable 16:9 widescreen view (284×160 logical) with live switching via the in-game overlay (`Esc`).
+- **Display, Widescreen & Optimal Cross-Device Defaults**: Defaults out of the box to **16:9 Adaptive Widescreen** (284×160 logical), **Fit Aspect** fullscreen, **Integer Scaling OFF** (full-height edge-to-edge on handhelds/phones/monitors), **Left Analog Stick movement ON** (25% deadzone), and **Auto (Gamepad) Touch Controls** on Android — with live switching anytime to authentic **3:2 (240×160)**, **Stretch Fill**, **Touch Margins**, and whole-integer scaling (`1×–5×`) via the settings overlay (`Esc` / `L3 + R3`).
 - **True Adaptive Widescreen**: Dynamic horizontal camera expansion on multi-screen rooms (`+22px` each side) without pillarboxes or pixel stretching, backed by `cvaos` room boundary decoding and metatile lookups, with clean automatic fallback for single-screen rooms, boss fights, cutscenes, and door transitions.
 - **Authentic Display Filters**: Whole-integer scaling (1×–5×), GBA LCD subpixel grid, AGS-001 Frontlit, AGS-101 Backlit, and CRT Aperture Grille scanline filters.
 - **HD Atmospheric Background Pipeline**: High-definition painted Gothic Castlevania scenery (the iconic eclipsed moon with glowing celestial corona, Dracula's Castle spires, and dark storm clouds) with real-time parallax scrolling based on EWRAM camera position, seamless 16:9 widescreen border integration, and an instant on/off toggle via in-game settings (`Graphics -> HD Atmospheric Background`), `B` hotkey, or config (`hd_backgrounds = true/false`), strictly preserving faithful native GBA backgrounds by default (Prime Directive 1).
@@ -69,7 +69,8 @@ Recompilation is a different engineering approach from emulation, not a strictly
 - **Visual Save-State Browser (`F12` + `F10` Save States Tab)**: 10-slot thumbnail card grid automatically capturing live PNG screenshots and Aria metadata (Area/Room, Character, Difficulty, Level, HP/MP, Soul %, Map %, IGT, Boss Fight badge, editable slot notes) with one-click Save, Load, and Delete alongside F1–F9 / Shift+F1–F9 hotkeys and configurable rewind.
 - **Death/Boss Quick Retry, Native SRAM Save Anywhere (`Ctrl+S`) & Auto-Save on Room Change**: Instant boss-arena and room-entrance retries on death (preserving the scripted Chaos event), retail-compatible native GBA SRAM saving anywhere outside boss fights/transitions (`SaveData_SaveSlotToSram`), plus **Skip Boot/Intro Logos** and persistent **Skip Seen Cutscenes**.
 - Fast-forward, authentic pixel grid, and color-correction filters.
-- **Cross-Platform Interactive ROM Picker**: Unified pre-boot ROM setup screen & native file picker across **Windows** (`GetOpenFileNameW`), **macOS** (`osascript`), **Linux** (`kdialog`/`zenity`/`qarma`/`yad`), **Steam Deck Gaming Mode** (gamepad-navigable built-in file browser), and **Android** (Storage Access Framework `ACTION_OPEN_DOCUMENT` with automatic scoped-storage import), plus desktop drag-and-drop, `--pick-rom`, and in-game ROM switching (`Esc` Settings / `F10` Overlay).
+- **Gothic Startup Launcher, Original Theme Music & Cross-Platform ROM Picker**: Dedicated Gothic startup launcher (enabled by default on Android; opt-in on desktop via `--launcher` or `System -> Show launcher on startup`) featuring original dark-fantasy crest artwork (`assets/img/launcher_emblem.png`), custom Android Adaptive APK icons, verified ROM status card, **START GAME** CTA, **Quick Settings**, seamless-loop original cleanroom Baroque Gothic background music (*"Eclipse of the Crimson Spire"*, `assets/music/launcher_theme.ogg`, synthesized via `scripts/generate_launcher_music.py` with live mute toggle and clean fade-out), plus native OS file dialogs across **Windows** (`GetOpenFileNameW`), **macOS** (`osascript`), **Linux** (`kdialog`/`zenity`/`qarma`/`yad`), **Steam Deck Gaming Mode** (gamepad-navigable built-in file browser), and **Android** (Storage Access Framework `ACTION_OPEN_DOCUMENT` with safe scoped-storage import), drag-and-drop, `--pick-rom`, and in-game ROM switching.
+- **Handheld & Android Controls, Title Screen Settings & Touch/Overlay UX**: Full **left analog stick movement** with configurable deadzone, **`L3 + R3`** controller combo (plus `Esc`, `Guide`, and Android long-press fallback) to open the settings overlay, scaled Android overlay typography with D-pad/left-stick auto-scrolling and smooth touch-drag scrolling, a native pixel-matched **`SETTINGS`** third option directly below **`SOUL TRADE`** on the Title Screen (`src/ui/title_settings_menu.cpp`), sticky immersive fullscreen with display-cutout support, and **3-way Virtual Touch Controls** (`Auto (Gamepad)` / `Always On` / `Always Off`) that automatically hide when a physical controller is connected on Android handhelds.
 - Modern action-based input remapping (keyboard + gamepad) with automatic controller-glyph detection.
 - Cheats: **Infinite HP**, **Infinite MP**, **Infinite Hearts**, **Invincibility**, **One-Hit Kill**, **Freeze Enemies (Time Stop)**, **Noclip (Free-Fly)**, **EXP Multiplier (1×–16×)**, and **Guaranteed Soul Drops**.
 - One-shot grants: all bullet / guardian / enchant / ability souls, all weapons, all armor and accessories, all consumables, and a full map reveal (with automated timestamped backup saves).
@@ -164,13 +165,13 @@ cmake --build build --target aria_recomp
 
 ### Running the test suite
 
-GitHub Actions CI (`.github/workflows/ci.yml`) automatically verifies the hygiene/symbol audit and builds + runs all 14 C++ unit tests on **Linux (GCC)**, **macOS (Apple Clang)**, and **Windows (MSYS2 MinGW-w64)** on every push and pull request.
+GitHub Actions CI (`.github/workflows/ci.yml`) automatically verifies the hygiene/symbol audit and builds + runs all 16 C++ unit tests on **Linux (GCC)**, **macOS (Apple Clang)**, and **Windows (MSYS2 MinGW-w64)** on every push and pull request.
 
 ```sh
 # 1. Repository hygiene, legal boundary, submodule patch integrity, and decomp symbol audit
 python3 scripts/check_repo_hygiene.py --require-applied
 
-# 2. C++ Host Unit Tests (14 suites — builds and runs without a ROM)
+# 2. C++ Host Unit Tests (16 suites — builds and runs without a ROM)
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure -R "Test$"
 
@@ -196,16 +197,18 @@ python tests/test_rom_picker_paths.py
 
 Copy the built `aria_recomp.exe` (and `SDL2.dll` on Windows) to wherever you want to keep the game.
 
-1. **First launch:** double-click the executable (or tap the app icon on Android). It creates a default `aria_config.ini` next to itself (or in app-private storage on Android). If it can't find a verified ROM (via config, command line, or auto-discovery), it opens the **Interactive ROM Picker** where you can click/tap **Browse** (native OS dialog / Android Storage Access Framework), drag and drop a `.gba` file on desktop, or browse folders directly with the built-in gamepad/touch-friendly file browser.
+1. **First launch:** double-click the executable (or tap the **Aria of Sorrow** app icon on Android). It creates a default `aria_config.ini` next to itself (or in app-private storage on Android). On Android, the **Gothic Startup Launcher** opens automatically with original Baroque theme music, ROM selection, Quick Settings, and **START GAME**. On desktop, if no verified ROM is configured yet (or if you pass `--launcher` / `--pick-rom`), the launcher/ROM picker opens so you can click **Select ROM / File...** (native OS dialog / Android Storage Access Framework), drag and drop a `.gba` file, or browse folders with the built-in gamepad/touch-friendly file browser.
 2. The ROM is verified against the known USA v1.0 SHA-1 and MD5. On Android, the verified ROM is imported into app-private storage so saves work reliably under Scoped Storage; on desktop, the absolute path is saved to `aria_config.ini`.
-3. **Every launch after that** boots straight into the game — no re-prompting, regardless of what directory the process was started from. You can re-open the picker anytime with `--pick-rom` or via **Esc Settings -> System** / **F10 Overlay -> Accessibility & Deck**.
-4. Press **Esc** in-game to open the settings overlay.
+3. **Every launch after that:** desktop boots straight into the game (or opens the launcher if you enable `System -> Show launcher on startup`), while Android opens the launcher ready for one-tap/one-button **START GAME** (or toggle `Launcher on Boot: OFF` to skip straight into the game). Re-open the picker anytime with `--pick-rom`, `--launcher`, or via **Settings -> System**.
+4. Press **Esc**, **`L3 + R3`**, or select **`SETTINGS`** below `SOUL TRADE` on the Title Screen to open the settings overlay.
 
 Command-line overrides remain available for scripted/headless use:
 
 ```sh
+aria_recomp.exe --launcher                             # open the Gothic startup launcher on desktop
+aria_recomp.exe --pick-rom                             # force ROM selection before booting
 aria_recomp.exe --rom "path\to\your.gba" --bios "path\to\bios.bin"
-aria_recomp.exe --no-window --frames 600   # headless, e.g. for CI
+aria_recomp.exe --no-window --frames 600               # headless, e.g. for CI
 ```
 
 ---
@@ -214,15 +217,18 @@ aria_recomp.exe --no-window --frames 600   # headless, e.g. for CI
 
 ```
 .github/workflows/      Cross-platform GitHub Actions CI (Linux/macOS/Windows builds,
-                        all 14 C++ unit tests, patch checks, and decomp symbol audits)
+                        all 16 C++ unit tests, patch checks, and decomp symbol audits)
+assets/                 Original cleanroom runtime assets (HD atmospheric moon backdrop,
+                        Gothic launcher crest emblem, synthesized Baroque launcher music)
 src/                    AriaRecomp's own code: ROM validation, config system,
-                        input remapping, cheats/QoL, P6–P9 systems, main()
+                        input remapping, cheats/QoL, P6–P9 systems, launcher UI, main()
 symbols/                Verified memory-layout header + GBARecomp ELF symbol overlays
                         generated from LoadsOfBytes/cvaos-decomp
 patches/                Tracked unified diffs applied to pinned third_party/ submodules
                         via scripts/apply_submodule_patches.py
 scripts/                Submodule patcher (apply_submodule_patches.py), repo hygiene
                         audit (check_repo_hygiene.py), decomp symbol sync & audit,
+                        cleanroom launcher music generator (generate_launcher_music.py),
                         and P7 ROM asset extractor (extract_rom_assets.py)
 recomp_out/             Generated at build time from your own ROM — never committed
 third_party/gbarecomp/  The static-recompilation engine + runtime (submodule, fork

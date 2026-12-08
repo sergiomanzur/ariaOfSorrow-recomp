@@ -7,6 +7,18 @@
 
 namespace aria::config {
 
+enum class ScreenScaleMode {
+    FitScreen = 0,      // Fullscreen aspect-correct fit (fills screen height edge-to-edge)
+    FillStretch = 1,    // Stretch to fill 100% of display edges
+    CompactTouch = 2    // Compact centered view leaving side rails for touch controls
+};
+
+enum class TouchControlsMode {
+    Auto = 0,       // Android: show only when no physical gamepad is connected
+    AlwaysOn = 1,   // Always show on-screen virtual touch buttons
+    AlwaysOff = 2   // Always hide virtual touch buttons
+};
+
 enum class AspectRatioMode {
     Authentic_3_2,      // Standard 240x160 pillarboxed
     Widescreen_16_9,    // Adaptive Widescreen 16:9
@@ -53,7 +65,8 @@ struct DisplayConfig {
     int targetRefreshRate = 60; // 60, 90, 120, 144, 240
     bool frameInterpolation = false;
     bool integerScaling = false;
-    AspectRatioMode aspectRatio = AspectRatioMode::Authentic_3_2;
+    ScreenScaleMode screenScaleMode = ScreenScaleMode::FitScreen;
+    AspectRatioMode aspectRatio = AspectRatioMode::Widescreen_16_9;
     ColorCorrectionMode colorMode = ColorCorrectionMode::GBA_Original;
     DisplayFilter displayFilter = DisplayFilter::None;
     float brightness = 1.0f;
@@ -90,15 +103,24 @@ struct AudioConfig {
     float sfxVolume = 1.0f;
     bool muteOnUnfocused = true;
     bool enableCompressedAudio = true; // Decode OGG Vorbis & FLAC alongside WAV
+    bool launcherMusic = true;         // Play original Gothic Baroque launcher soundtrack
+    float launcherMusicVolume = 0.70f;
     std::string replacementMusicPack = "default_ost";
 };
 
 struct ControlsConfig {
     GlyphStyle glyphStyle = GlyphStyle::Auto;
-    float analogDeadzone = 0.2f;
+    float analogDeadzone = 0.25f;
     bool analogToDpad = true;
     bool vibration = true;
     float vibrationStrength = 0.7f;
+#if defined(__ANDROID__)
+    TouchControlsMode touchControlsMode = TouchControlsMode::Auto;
+    bool showTouchControls = true;  // Legacy alias synced with touchControlsMode
+#else
+    TouchControlsMode touchControlsMode = TouchControlsMode::AlwaysOff;
+    bool showTouchControls = false; // Legacy alias synced with touchControlsMode
+#endif
     // Action key bindings mapped as string descriptors
     std::unordered_map<std::string, int> keyboardBindings;
     std::unordered_map<std::string, int> gamepadBindings;
@@ -251,6 +273,11 @@ struct PathsConfig {
     std::string biosPath;
     std::string saveDirectory;
     bool promptRomPickerOnLaunch = false;
+#if defined(__ANDROID__)
+    bool showLauncherOnLaunch = true;  // Show Android Gothic Launcher on startup
+#else
+    bool showLauncherOnLaunch = false; // Desktop launches directly once ROM is configured
+#endif
 };
 
 struct AriaConfig {

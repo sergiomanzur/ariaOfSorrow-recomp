@@ -58,7 +58,14 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
     const float textScale = aria::platform::AccessibilityAndDeck::Get().GetTextScale();
     const bool highContrast = cfg.accessibility.highContrastMode;
 
+#if defined(__ANDROID__)
+    const ImVec2 disp = ImGui::GetIO().DisplaySize;
+    const float androidFontScale = std::max(textScale, 1.45f);
+    ImGui::SetNextWindowPos(ImVec2(disp.x * 0.5f, disp.y * 0.5f), ImGuiCond_FirstUseEver, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(disp.x * 0.92f, disp.y * 0.88f), ImGuiCond_FirstUseEver);
+#else
     ImGui::SetNextWindowSize(ImVec2(580.0f * uiScale, 440.0f * uiScale), ImGuiCond_FirstUseEver);
+#endif
     ImGui::SetNextWindowBgAlpha(highContrast ? 0.98f : 0.92f);
     if (highContrast) {
         ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.95f, 0.25f, 1.0f));
@@ -75,7 +82,11 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
         }
         return;
     }
+#if defined(__ANDROID__)
+    ImGui::SetWindowFontScale(androidFontScale);
+#else
     ImGui::SetWindowFontScale(textScale);
+#endif
 
     if (!open) {
         cfg.developer.showQuickOverlay = false;
@@ -490,6 +501,38 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
             }
             if (!s_deckNotice.empty()) {
                 ImGui::TextColored(ImVec4(0.55f, 0.92f, 0.65f, 1.0f), "%s", s_deckNotice.c_str());
+            }
+
+            ImGui::Separator();
+            ImGui::TextUnformatted("Handheld Display & Touch Controls:");
+            const char* kFitModes[] = {
+                "Fullscreen (Fit Aspect)",
+                "Fullscreen (Stretch)",
+                "Compact (Touch Margins)"
+            };
+            int fitIdx = std::clamp(static_cast<int>(cfg.display.screenScaleMode), 0, 2);
+            if (ImGui::Combo("Fullscreen / Screen Fit", &fitIdx, kFitModes, 3)) {
+                cfg.display.screenScaleMode = static_cast<aria::config::ScreenScaleMode>(fitIdx);
+                changed = true;
+            }
+            const char* kTouchModes[] = {"Auto (Hide w/ Gamepad)", "Always On", "Always Off"};
+            int touchIdx = std::clamp(static_cast<int>(cfg.controls.touchControlsMode), 0, 2);
+            if (ImGui::Combo("Touch Controls", &touchIdx, kTouchModes, 3)) {
+                cfg.controls.touchControlsMode = static_cast<aria::config::TouchControlsMode>(touchIdx);
+                cfg.controls.showTouchControls = (cfg.controls.touchControlsMode != aria::config::TouchControlsMode::AlwaysOff);
+                changed = true;
+            }
+            if (ImGui::Checkbox("Left Analog Stick Movement", &cfg.controls.analogToDpad)) {
+                changed = true;
+            }
+            if (ImGui::Checkbox("Integer Scaling", &cfg.display.integerScaling)) {
+                changed = true;
+            }
+            if (ImGui::Checkbox("Show Launcher on Startup", &cfg.paths.showLauncherOnLaunch)) {
+                changed = true;
+            }
+            if (ImGui::Checkbox("Launcher Background Music", &cfg.audio.launcherMusic)) {
+                changed = true;
             }
 
             ImGui::Separator();

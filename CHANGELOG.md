@@ -13,6 +13,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.9.2] - 2026-12-08
+
+Major handheld & Android polish release adding **Left Analog Stick movement**, a **Gothic Startup Launcher** with **original Castlevania-inspired Baroque music**, **custom Adaptive APK icons**, **Title Screen `SETTINGS`**, **`L3 + R3`** overlay access, **scaled/scrollable Android menus**, **live fullscreen/fit & auto touch controls**, and **optimized out-of-the-box defaults** across all platforms.
+
+### Added
+- **Left Analog Stick Gameplay Movement (`patches/gbarecomp-0002-handheld-l3r3-fullscreen-touch.patch`)**:
+  - Mapped controller left analog stick (`SDL_CONTROLLER_AXIS_LEFTX` / `LEFTY`) directly to GBA directional input with live **Left analog movement** (`controls.analog_to_dpad`, default **ON**) and **Analog deadzone (%)** (`controls.analog_deadzone`, default **25%**, adjustable 10%–60%) settings, plus analog stick navigation inside menus.
+- **Gothic Startup Launcher & Quick Settings (`src/ui/rom_picker_ui.{hpp,cpp}`, `src/main.cpp`)**:
+  - Dedicated two-column Gothic Castlevania-styled startup launcher (enabled by default on **Android**; opt-in on desktop via `--launcher` or `System -> Show launcher on startup`) featuring the custom crest emblem (`assets/img/launcher_emblem.png`), verified ROM status card, **START GAME** button (touch, `A`, or `Start`), **Select / Change ROM / File...** (Android Storage Access Framework / native desktop dialog), **File Browser**, **Scan Folders**, and live **Quick Settings** (`View`, `Fit`, `Touch`, `Left Stick`, `Integer Scale`, `Launcher on Boot`, and `Launcher Music`) saved directly to `aria_config.ini`.
+- **Original Cleanroom Castlevania-Inspired Launcher Music (`scripts/generate_launcher_music.py`, `assets/music/launcher_theme.ogg`)**:
+  - Composed and synthesized *"Eclipse of the Crimson Spire"* (D Harmonic Minor, 114 BPM: harpsichord, cathedral pipe organ, bowed dark strings, Gothic choir formants, tubular bells, timpani, and cathedral reverb) with embedded seamless Vorbis `LOOPSTART`/`LOOPLENGTH` tags.
+  - Plays automatically in the launcher via `AudioSystem::DecodeOggBytes` + SDL audio, pauses cleanly when backgrounded, includes a live `Launcher Music: ON/OFF` toggle (`aria_audio.launcher_music`), and smoothly fades out and closes the audio device before launching GBA audio.
+- **Custom Dark-Fantasy APK Icon & Adaptive Icon Set (`android/app/src/main/res/`)**:
+  - Created original eclipsed-moon / Gothic castle / soul-wisp crest artwork packaged across all Android densities (`mipmap-mdpi` through `mipmap-xxxhdpi`: `ic_launcher.png`, `ic_launcher_round.png`, `ic_launcher_foreground.png`) and API 26+ Adaptive Icons (`mipmap-anydpi-v26/ic_launcher*.xml`, `values/colors.xml`), plus a feathered-alpha in-launcher crest (`assets/img/launcher_emblem.png`).
+- **Native Title Screen `SETTINGS` Option (`src/ui/title_settings_menu.{hpp,cpp}`, `src/ui/title_settings_menu_ui.{hpp,cpp}`)**:
+  - Added a pixel-matched third option **`SETTINGS`** directly below **`SOUL TRADE`** on the Title Screen (`GameModeTitleScreenUpdate` `0x0800312C` verified in `symbols/cvaos_symbols.hpp` + `scripts/verify_decomp_symbols.py`), selectable with D-pad/stick + `A`/`Start` or direct touch tap, plus unit tests in `tests/test_title_menu.cpp` (`TitleMenuTest`, bringing C++ host unit tests to **16 suites**).
+- **Handheld & Android Settings Overlay UX (`patches/recomp-ui-0002-android-font-scale-scrolling.patch`, `AriaActivity.java`)**:
+  - Added **`L3 + R3`** controller combo (alongside `Esc`, `Guide`, and Android long-press screen fallback) to open/close the in-game settings overlay, plus Android `AC_BACK` menu dismissal.
+  - Scaled Android overlay typography legibly for high-DPI handheld screens, added wrapped row descriptions, D-pad/left-stick auto-scrolling, and smooth touch-drag scrolling with click suppression.
+  - Added live **Screen Fit** modes (`Fit Aspect`, `Stretch Fill`, `Touch Margins`), live **Integer Scaling** toggle, **3-way Touch Controls** (`Auto (Gamepad)` / `Always On` / `Always Off` — automatically hiding virtual touch buttons on Android handhelds/controllers while showing them on touch-only phones), and sticky immersive fullscreen with display-cutout support (`LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES`).
+
+### Changed
+- **Optimized Cross-Device Defaults (`src/config/config_system.{hpp,cpp}`)**:
+  - Defaulted new installs to **16:9 Adaptive Widescreen**, **Fit Aspect** fullscreen, **Integer Scaling OFF**, **Left Analog Movement ON** (`25%` deadzone), **Touch Controls = Auto (Gamepad)** on Android (`Always Off` on desktop), **Show Launcher on Startup = ON** on Android (`OFF` on desktop), and **Launcher Background Music = ON** (`70%` volume), while keeping legacy `showTouchControls` INI migration intact.
+  - Persisted live in-game `View mode` (`240` ↔ `284`) toggles automatically to `aria_config.ini`.
+
+### Fixed
+- Re-installed `g_runtime_fn_entry_hook` and `g_ws_tilemap_provider` inside `AriaEwramFrameWrite` after `gbarecomp::run_game()` resets process-wide hook pointers on boot, ensuring Title Screen `SETTINGS` and function-entry hooks always fire.
+- Guarded Dear ImGui 1.91+ child-window `SetWindowFontScale` to prevent double-scaled fonts inside Android overlay panels.
+- Prevented in-game HUD overlays (`MiniMapOverlay`, `SoulIndicatorOverlay`) from rendering on non-gameplay screens and prevented Title Screen `SETTINGS` from bleeding over an open Settings Overlay or triggering accidental touch-up clicks on menu open.
+- Registered `SetConfigSavePath(configPath)` before launching the pre-boot Launcher UI so Quick Settings and ROM changes always save to the user's actual config file path.
+
+---
+
 ## [0.9.1] - 2026-12-07
 
 Cross-platform ROM Picker update bringing first-class interactive ROM selection to **Android**, **Windows**, **Linux**, **Steam Deck**, and **macOS**.
@@ -91,6 +125,7 @@ First public pre-1.0 multi-platform milestone release for **Windows (x64)**, **L
 
 ---
 
-[Unreleased]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/compare/v0.9.2...HEAD
+[0.9.2]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/compare/v0.9.1...v0.9.2
 [0.9.1]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/sergiomanzur/ariaOfSorrow-recomp/releases/tag/v0.9.0

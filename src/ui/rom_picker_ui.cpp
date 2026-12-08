@@ -1,10 +1,13 @@
 #include "ui/rom_picker_ui.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <vector>
@@ -15,10 +18,15 @@
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 
+#include "audio/audio_system.hpp"
 #include "config/config_system.hpp"
 #include "platform/accessibility_deck.hpp"
 #include "platform/rom_picker.hpp"
 #include "ui/settings_rows.hpp"
+
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#include "third_party/recomp-ui/src/third_party/stb_image.h"
 
 namespace aria::ui {
 namespace {
@@ -41,6 +49,210 @@ bool HasArchiveExtension(const std::string& filename) {
     const std::string ext = LowerAscii(fs::path(filename).extension().string());
     return ext == ".zip" || ext == ".7z" || ext == ".rar" || ext == ".gz" || ext == ".xz";
 }
+
+bool LoadBundledAssetBytes(const fs::path& exeDir, const char* assetRelPath,
+                           std::vector<uint8_t>& outBytes) {
+    outBytes.clear();
+    if (!assetRelPath || !*assetRelPath) return false;
+
+    // 1. SDL_RWFromFile reads directly from APK assets/ on Android (and cwd on desktop).
+    if (SDL_RWops* rw = SDL_RWFromFile(assetRelPath, "rb")) {
+        const Sint64 sz = SDL_RWsize(rw);
+        if (sz > 0 && sz < 64 * 1024 * 1024) {
+            outBytes.resize(static_cast<size_t>(sz));
+            const size_t got = SDL_RWread(rw, outBytes.data(), 1, outBytes.size());
+            SDL_RWclose(rw);
+            if (got == outBytes.size()) return true;
+            outBytes.clear();
+        } else {
+            SDL_RWclose(rw);
+        }
+    }
+
+    // 2. Desktop / local filesystem fallbacks.
+    const std::vector<fs::path> candidates = {
+        exeDir / "assets" / assetRelPath,
+        exeDir / assetRelPath,
+        exeDir.parent_path() / "assets" / assetRelPath,
+        fs::path("assets") / assetRelPath,
+        fs::path(assetRelPath),
+    };
+    for (const auto& p : candidates) {
+        std::error_code ec;
+        if (!fs::is_regular_file(p, ec) || ec) continue;
+        std::ifstream f(p, std::ios::binary | std::ios::ate);
+        if (!f) continue;
+        const std::streamoff sz = f.tellg();
+        if (sz <= 0 || sz >= 64 * 1024 * 1024) continue;
+        f.seekg(0, std::ios::beg);
+        outBytes.resize(static_cast<size_t>(sz));
+        if (f.read(reinterpret_cast<char*>(outBytes.data()), sz)) {
+            return true;
+        }
+        outBytes.clear();
+    }
+    return false;
+}
+
+SDL_Texture* LoadEmblemTexture(SDL_Renderer* renderer, const fs::path& exeDir,
+                               int& outW, int& outH) {
+    outW = 0;
+    outH = 0;
+    if (!renderer) return nullptr;
+    std::vector<uint8_t> pngBytes;
+    if (!LoadBundledAssetBytes(exeDir, "img/launcher_emblem.png", pngBytes)) {
+        return nullptr;
+    }
+    int w = 0, h = 0, ch = 0;
+    unsigned char* pixels = stbi_load_from_memory(
+        pngBytes.data(), static_cast<int>(pngBytes.size()), &w, &h, &ch, 4);
+    if (!pixels || w <= 0 || h <= 0) {
+        if (pixels) stbi_image_free(pixels);
+        return nullptr;
+    }
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+    SDL_Texture* tex = SDL_CreateTexture(
+        renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STATIC, w, h);
+    if (tex) {
+        SDL_UpdateTexture(tex, nullptr, pixels, w * 4);
+        SDL_SetTextureBlendMode(tex, SDL_BLENDMODE_BLEND);
+        outW = w;
+        outH = h;
+        SDL_Log("[AriaLauncher] Loaded emblem texture (%dx%d)", w, h);
+    }
+    stbi_image_free(pixels);
+    return tex;
+}
+
+// Self-contained seamless-loop OGG music player for the AriaRecomp Launcher.
+// Opens its own SDL audio device while the launcher is open, fades out cleanly,
+// and closes the device before gbarecomp::run_game() initializes game audio.
+class LauncherMusicPlayer {
+public:
+    bool Start(const fs::path& exeDir, bool enabled, float volume) {
+        m_volume.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
+        m_targetGain.store(enabled ? m_volume.load(std::memory_order_relaxed) : 0.0f,
+                           std::memory_order_relaxed);
+
+        std::vector<uint8_t> oggBytes;
+        if (!LoadBundledAssetBytes(exeDir, "music/launcher_theme.ogg", oggBytes)) {
+            SDL_Log("[AriaLauncher] Launcher music asset music/launcher_theme.ogg not found");
+            return false;
+        }
+        if (!aria::audio::AudioSystem::DecodeOggBytes(oggBytes.data(), oggBytes.size(), m_track) ||
+            m_track.frameCount == 0 || m_track.stereoSamples.empty()) {
+            SDL_Log("[AriaLauncher] Failed to decode music/launcher_theme.ogg");
+            return false;
+        }
+        m_loopStart = (m_track.loopStart < m_track.frameCount) ? m_track.loopStart : 0u;
+        m_loopEnd = (m_track.loopEnd > m_loopStart && m_track.loopEnd <= m_track.frameCount)
+            ? m_track.loopEnd
+            : m_track.frameCount;
+
+        if (SDL_WasInit(SDL_INIT_AUDIO) == 0) {
+            if (SDL_InitSubSystem(SDL_INIT_AUDIO) != 0) {
+                SDL_Log("[AriaLauncher] SDL_InitSubSystem(AUDIO) failed: %s", SDL_GetError());
+                return false;
+            }
+        }
+
+        SDL_AudioSpec want{};
+        want.freq = static_cast<int>(m_track.sampleRate);
+        want.format = AUDIO_F32SYS;
+        want.channels = 2;
+        want.samples = 1024;
+        want.callback = &LauncherMusicPlayer::AudioCallback;
+        want.userdata = this;
+
+        SDL_AudioSpec got{};
+        m_device = SDL_OpenAudioDevice(nullptr, 0, &want, &got, 0);
+        if (m_device == 0) {
+            SDL_Log("[AriaLauncher] SDL_OpenAudioDevice failed: %s", SDL_GetError());
+            return false;
+        }
+        m_loaded = true;
+        SDL_PauseAudioDevice(m_device, 0);
+        SDL_Log("[AriaLauncher] Playing launcher_theme.ogg (%u Hz, %u frames, loop %u..%u, enabled=%d)",
+                m_track.sampleRate, m_track.frameCount, m_loopStart, m_loopEnd, enabled ? 1 : 0);
+        return true;
+    }
+
+    void SetEnabled(bool enabled) {
+        const float vol = m_volume.load(std::memory_order_relaxed);
+        m_targetGain.store(enabled ? vol : 0.0f, std::memory_order_relaxed);
+    }
+
+    void SetPaused(bool paused) {
+        if (m_device != 0) {
+            SDL_PauseAudioDevice(m_device, paused ? 1 : 0);
+        }
+    }
+
+    bool IsLoaded() const { return m_loaded; }
+
+    void FadeOutAndStop() {
+        if (m_device == 0) return;
+        m_targetGain.store(0.0f, std::memory_order_relaxed);
+        SDL_Delay(140);
+        SDL_PauseAudioDevice(m_device, 1);
+        SDL_CloseAudioDevice(m_device);
+        m_device = 0;
+        m_loaded = false;
+    }
+
+    ~LauncherMusicPlayer() {
+        if (m_device != 0) {
+            SDL_PauseAudioDevice(m_device, 1);
+            SDL_CloseAudioDevice(m_device);
+            m_device = 0;
+        }
+    }
+
+private:
+    static void SDLCALL AudioCallback(void* userdata, Uint8* stream, int len) {
+        auto* self = static_cast<LauncherMusicPlayer*>(userdata);
+        auto* out = reinterpret_cast<float*>(stream);
+        const size_t frames = static_cast<size_t>(len) / (sizeof(float) * 2u);
+        if (!self || self->m_track.frameCount == 0) {
+            std::memset(stream, 0, static_cast<size_t>(len));
+            return;
+        }
+
+        const float target = self->m_targetGain.load(std::memory_order_relaxed);
+        const float rampStep = 1.0f / std::max(1.0f, static_cast<float>(self->m_track.sampleRate) * 0.12f);
+        const float* src = self->m_track.stereoSamples.data();
+        const uint32_t loopStart = self->m_loopStart;
+        const uint32_t loopEnd = self->m_loopEnd;
+        uint32_t cursor = self->m_cursor;
+        float gain = self->m_currentGain;
+
+        for (size_t i = 0; i < frames; ++i) {
+            if (gain < target) {
+                gain = std::min(target, gain + rampStep);
+            } else if (gain > target) {
+                gain = std::max(target, gain - rampStep);
+            }
+            if (cursor >= loopEnd) {
+                cursor = loopStart;
+            }
+            out[i * 2u + 0u] = src[cursor * 2u + 0u] * gain;
+            out[i * 2u + 1u] = src[cursor * 2u + 1u] * gain;
+            ++cursor;
+        }
+        self->m_cursor = cursor;
+        self->m_currentGain = gain;
+    }
+
+    aria::audio::DecodedPcmTrack m_track;
+    SDL_AudioDeviceID m_device = 0;
+    bool m_loaded = false;
+    uint32_t m_cursor = 0;
+    uint32_t m_loopStart = 0;
+    uint32_t m_loopEnd = 0;
+    float m_currentGain = 0.0f;
+    std::atomic<float> m_volume{0.70f};
+    std::atomic<float> m_targetGain{0.0f};
+};
 
 void ApplyGothicTheme(ImGuiStyle& style, float uiScale) {
     ImGui::StyleColorsDark(&style);
@@ -293,7 +505,8 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
 
     const std::string title = "AriaRecomp" +
         (options.versionString.empty() ? std::string() : (" v" + options.versionString)) +
-        " — Select Castlevania: Aria of Sorrow (USA) ROM";
+        (options.launcherMode ? " — Castlevania: Aria of Sorrow Launcher"
+                              : " — Select Castlevania: Aria of Sorrow (USA) ROM");
 
     SDL_Window* window = SDL_CreateWindow(
         title.c_str(),
@@ -388,12 +601,25 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
     const std::vector<RomSearchRoot> quickRoots = RomPicker::GetQuickAccessRoots(storageDir);
     const bool nativeAvailable = RomPicker::IsNativeFilePickerAvailable();
     const bool usesAsyncNative = RomPicker::UsesAsyncNativePicker();
+    const bool launcherMode = options.launcherMode;
 
-    bool showBrowser = RomPicker::PreferInAppFileBrowser();
+    int emblemW = 0, emblemH = 0;
+    SDL_Texture* emblemTex = LoadEmblemTexture(renderer, storageDir, emblemW, emblemH);
+
+    auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
+    LauncherMusicPlayer launcherMusic;
+    launcherMusic.Start(storageDir, cfg.audio.launcherMusic, cfg.audio.launcherMusicVolume);
+
+    bool romReady = options.prevalidatedRom && options.initialValidation.isValid && !options.initialPath.empty();
+    std::string readyRomPath = romReady ? options.initialPath : std::string();
+    aria::core::RomValidationResult readyValidation = romReady ? options.initialValidation : aria::core::RomValidationResult{};
+
+    bool showBrowser = (!launcherMode && !romReady && RomPicker::PreferInAppFileBrowser());
     bool showAllFiles = false;
     bool browserDirty = true;
     bool asyncPickerActive = false;
     bool appBackgrounded = false;
+    bool needInitialFocus = true;
     bool done = false;
 
     fs::path currentDir = options.initialDir;
@@ -448,6 +674,15 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
         browserDirty = false;
     };
 
+    auto startGameNow = [&]() {
+        if (!romReady || readyRomPath.empty()) return;
+        out.selected = true;
+        out.cancelled = false;
+        out.romPath = readyRomPath;
+        out.validation = readyValidation;
+        done = true;
+    };
+
     auto evaluateCandidate = [&](const std::string& path,
                                  const std::string& displayName,
                                  bool isTemporaryImport) -> bool {
@@ -471,11 +706,22 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
             return false;
         }
 
-        out.selected = true;
-        out.cancelled = false;
-        out.romPath = finalPath;
-        out.validation = validation;
-        done = true;
+        romReady = true;
+        readyRomPath = finalPath;
+        readyValidation = validation;
+        std::snprintf(manualPath, sizeof(manualPath), "%s", finalPath.c_str());
+        cfg.paths.romPath = finalPath;
+        aria::ui::SaveAndPushConfig();
+        showBrowser = false;
+        needInitialFocus = true;
+
+        if (launcherMode) {
+            setStatus("Verified USA v1.0 ROM ready: " + fs::path(finalPath).filename().string() +
+                      ". Press Start Game to play!", false);
+            return true;
+        }
+
+        startGameNow();
         return true;
     };
 
@@ -551,11 +797,18 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
                 done = true;
             } else if (ev.type == SDL_APP_WILLENTERBACKGROUND || ev.type == SDL_APP_DIDENTERBACKGROUND) {
                 appBackgrounded = true;
+                launcherMusic.SetPaused(true);
             } else if (ev.type == SDL_APP_WILLENTERFOREGROUND || ev.type == SDL_APP_DIDENTERFOREGROUND) {
                 appBackgrounded = false;
+                launcherMusic.SetPaused(false);
             } else if (ev.type == SDL_RENDER_DEVICE_RESET || ev.type == SDL_RENDER_TARGETS_RESET) {
                 ImGui_ImplSDLRenderer2_DestroyDeviceObjects();
                 ImGui_ImplSDLRenderer2_CreateDeviceObjects();
+                if (emblemTex) {
+                    SDL_DestroyTexture(emblemTex);
+                    emblemTex = nullptr;
+                }
+                emblemTex = LoadEmblemTexture(renderer, storageDir, emblemW, emblemH);
             } else if (ev.type == SDL_DROPFILE && ev.drop.file) {
                 const std::string dropped = ev.drop.file;
                 SDL_free(ev.drop.file);
@@ -563,6 +816,14 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
                 evaluateCandidate(dropped, fs::path(dropped).filename().string(), false);
             } else if (ev.type == SDL_CONTROLLERDEVICEADDED) {
                 openControllerIndex(ev.cdevice.which);
+            } else if (ev.type == SDL_CONTROLLERBUTTONDOWN) {
+                if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_START &&
+                    romReady && !showBrowser && !asyncPickerActive) {
+                    startGameNow();
+                } else if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_B && showBrowser) {
+                    showBrowser = false;
+                    needInitialFocus = true;
+                }
             } else if (ev.type == SDL_KEYDOWN) {
                 if (ev.key.keysym.scancode == SDL_SCANCODE_AC_BACK ||
                     ev.key.keysym.sym == SDLK_AC_BACK) {
@@ -636,6 +897,285 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
 
         if (ImGui::Begin("##AriaRomPickerRoot", nullptr, rootFlags)) {
             const float btnHeight = 36.0f * uiScale;
+            const bool wideLayout = displaySize.x >= 760.0f;
+
+            // Subtle Gothic crimson-moonlight top accent bar
+            {
+                ImDrawList* bg = ImGui::GetWindowDrawList();
+                bg->AddRectFilledMultiColor(
+                    ImVec2(0.0f, 0.0f), ImVec2(displaySize.x, 4.0f * uiScale),
+                    IM_COL32(130, 26, 36, 255), IM_COL32(226, 178, 72, 255),
+                    IM_COL32(226, 178, 72, 255), IM_COL32(130, 26, 36, 255));
+            }
+
+            if (launcherMode && !showBrowser) {
+                // =============================================================
+                // FULL GOTHIC LAUNCHER VIEW (Android & Opt-in Desktop)
+                // =============================================================
+                const float footerH = 44.0f * uiScale;
+                const float bodyH = std::max(200.0f, ImGui::GetContentRegionAvail().y - footerH);
+                const float leftW = wideLayout ? std::clamp(displaySize.x * 0.34f, 250.0f, 640.0f) : 0.0f;
+
+                if (wideLayout) {
+                    ImGui::BeginChild("##LauncherHeroCol", ImVec2(leftW, bodyH), ImGuiChildFlags_Borders);
+                    const float availW = ImGui::GetContentRegionAvail().x;
+                    const float embSide = std::clamp(std::min(availW * 0.78f, bodyH * 0.50f), 110.0f, 340.0f);
+                    const float estHeroH = embSide + 145.0f * uiScale;
+                    if (bodyH > estHeroH + 24.0f) {
+                        ImGui::Dummy(ImVec2(0.0f, (bodyH - estHeroH) * 0.35f));
+                    } else {
+                        ImGui::Spacing();
+                    }
+                    if (emblemTex) {
+                        const float padX = std::max(0.0f, (availW - embSide) * 0.5f);
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + padX);
+                        const ImVec2 imgPos = ImGui::GetCursorScreenPos();
+                        ImGui::GetWindowDrawList()->AddCircleFilled(
+                            ImVec2(imgPos.x + embSide * 0.5f, imgPos.y + embSide * 0.5f),
+                            embSide * 0.53f, IM_COL32(165, 42, 48, 42), 48);
+                        ImGui::Image(reinterpret_cast<ImTextureID>(emblemTex), ImVec2(embSide, embSide));
+                    }
+                    ImGui::Spacing();
+
+                    auto centerText = [&](const char* txt, const ImVec4& color) {
+                        const float tw = ImGui::CalcTextSize(txt).x;
+                        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (availW - tw) * 0.5f));
+                        ImGui::TextColored(color, "%s", txt);
+                    };
+                    centerText("CASTLEVANIA", ImVec4(0.95f, 0.78f, 0.38f, 1.0f));
+                    centerText("ARIA OF SORROW", ImVec4(0.96f, 0.94f, 0.92f, 1.0f));
+                    const std::string verLine = "AriaRecomp" +
+                        (options.versionString.empty() ? std::string() : (" v" + options.versionString));
+                    centerText(verLine.c_str(), ImVec4(0.64f, 0.67f, 0.78f, 1.0f));
+
+                    ImGui::Spacing();
+                    ImGui::Separator();
+                    ImGui::Spacing();
+
+                    // Music toggle pill inside hero column
+                    const char* musicLabel = cfg.audio.launcherMusic
+                        ? "Launcher Music: ON"
+                        : "Launcher Music: OFF";
+                    if (ImGui::Button(musicLabel, ImVec2(-1.0f, 30.0f * uiScale))) {
+                        cfg.audio.launcherMusic = !cfg.audio.launcherMusic;
+                        launcherMusic.SetEnabled(cfg.audio.launcherMusic);
+                        aria::ui::SaveAndPushConfig();
+                    }
+                    ImGui::EndChild();
+                    ImGui::SameLine();
+                }
+
+                // Right Command & Quick-Settings Column
+                ImGui::BeginChild("##LauncherMainCol", ImVec2(0.0f, bodyH), ImGuiChildFlags_Borders);
+                if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
+                    ImGui::IsMouseDragging(ImGuiMouseButton_Left, 10.0f)) {
+                    const float dy = io.MouseDelta.y;
+                    if (std::fabs(dy) > 0.01f) {
+                        ImGui::SetScrollY(ImGui::GetScrollY() - dy);
+                    }
+                }
+                if (!wideLayout) {
+                    ImGui::TextColored(ImVec4(0.95f, 0.78f, 0.38f, 1.0f),
+                                       "ARIARECOMP — CASTLEVANIA: ARIA OF SORROW");
+                    ImGui::Separator();
+                }
+
+                // 1. ROM / Game Image Status Card
+                {
+                    const ImVec4 cardBg = romReady
+                        ? ImVec4(0.07f, 0.16f, 0.11f, 0.95f)
+                        : ImVec4(0.18f, 0.12f, 0.06f, 0.95f);
+                    const ImVec4 cardBorder = romReady
+                        ? ImVec4(0.32f, 0.80f, 0.48f, 0.95f)
+                        : ImVec4(0.92f, 0.70f, 0.28f, 0.95f);
+                    ImGui::PushStyleColor(ImGuiCol_ChildBg, cardBg);
+                    ImGui::PushStyleColor(ImGuiCol_Border, cardBorder);
+                    if (ImGui::BeginChild("##RomStatusCard", ImVec2(-1.0f, 0.0f),
+                                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY)) {
+                        if (romReady) {
+                            ImGui::TextColored(ImVec4(0.45f, 0.96f, 0.60f, 1.0f),
+                                               "VERIFIED USA v1.0 ROM READY");
+                            const std::string fname = fs::path(readyRomPath).filename().string();
+                            ImGui::TextWrapped("Game File: %s  (8.00 MB, A2CE)", fname.c_str());
+                            ImGui::TextColored(ImVec4(0.68f, 0.78f, 0.72f, 1.0f),
+                                               "SHA-1: %.16s...", readyValidation.sha1.c_str());
+                        } else {
+                            ImGui::TextColored(ImVec4(0.98f, 0.80f, 0.36f, 1.0f),
+                                               "NO GAME ROM SELECTED");
+                            ImGui::TextWrapped(
+                                "Select your legally dumped Castlevania: Aria of Sorrow (USA) .gba file to start.");
+                        }
+                    }
+                    ImGui::EndChild();
+                    ImGui::PopStyleColor(2);
+                }
+
+                if (!statusBanner.empty()) {
+                    ImGui::Spacing();
+                    const ImVec4 txtCol = statusIsError
+                        ? ImVec4(1.0f, 0.52f, 0.52f, 1.0f)
+                        : (statusIsBusy ? ImVec4(0.96f, 0.82f, 0.38f, 1.0f)
+                                        : ImVec4(0.68f, 0.84f, 0.98f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_Text, txtCol);
+                    ImGui::TextWrapped("%s", statusBanner.c_str());
+                    ImGui::PopStyleColor();
+                }
+
+                ImGui::Spacing();
+
+                // 2. Primary Action Buttons: START GAME + SELECT ROM / ISO
+                ImGui::BeginDisabled(asyncPickerActive);
+                const float startH = 44.0f * uiScale;
+                {
+                    ImGui::BeginDisabled(!romReady);
+                    ImGui::PushStyleColor(ImGuiCol_Button,
+                                          romReady ? ImVec4(0.66f, 0.14f, 0.19f, 1.0f)
+                                                   : ImVec4(0.22f, 0.22f, 0.26f, 0.85f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.80f, 0.19f, 0.24f, 1.0f));
+                    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.90f, 0.24f, 0.28f, 1.0f));
+                    if (ImGui::Button("START GAME", ImVec2(-1.0f, startH))) {
+                        startGameNow();
+                    }
+                    if (romReady && needInitialFocus) {
+                        ImGui::SetKeyboardFocusHere(-1);
+                        needInitialFocus = false;
+                    }
+                    ImGui::PopStyleColor(3);
+                    ImGui::EndDisabled();
+                }
+
+                ImGui::Spacing();
+                {
+                    const float availRow = ImGui::GetContentRegionAvail().x;
+                    const float gap = ImGui::GetStyle().ItemSpacing.x;
+                    const float browseW = nativeAvailable ? (availRow * 0.48f) : 0.0f;
+                    const float remW = nativeAvailable ? (availRow - browseW - gap) : availRow;
+                    const float subW = (remW - gap) * 0.5f;
+
+                    if (nativeAvailable) {
+                        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.24f, 0.36f, 1.0f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.28f, 0.34f, 0.50f, 1.0f));
+                        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.36f, 0.42f, 0.62f, 1.0f));
+                        if (ImGui::Button(romReady ? "Change ROM / File..." : "Select ROM / File...",
+                                          ImVec2(browseW, btnHeight))) {
+                            triggerBrowse();
+                        }
+                        if (!romReady && needInitialFocus) {
+                            ImGui::SetKeyboardFocusHere(-1);
+                            needInitialFocus = false;
+                        }
+                        ImGui::PopStyleColor(3);
+                        ImGui::SameLine();
+                    }
+
+                    if (ImGui::Button("File Browser", ImVec2(subW, btnHeight))) {
+                        showBrowser = true;
+                        browserDirty = true;
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button("Scan Folders", ImVec2(subW, btnHeight))) {
+                        scanCommonFolders();
+                    }
+                }
+                ImGui::EndDisabled();
+
+                ImGui::Spacing();
+                ImGui::Separator();
+                ImGui::Spacing();
+
+                // 3. Quick Launch Settings (persisted to aria_config.ini)
+                ImGui::TextColored(ImVec4(0.92f, 0.76f, 0.36f, 1.0f), "QUICK SETTINGS");
+                ImGui::Spacing();
+                bool cfgChanged = false;
+                const float colAvail = ImGui::GetContentRegionAvail().x;
+                const float halfW = (colAvail - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+                const float optH = 30.0f * uiScale;
+
+                // Row 1: View Mode + Screen Fit
+                const bool isWide = (cfg.display.aspectRatio == aria::config::AspectRatioMode::Widescreen_16_9);
+                if (ImGui::Button(isWide ? "View: 16:9 Widescreen" : "View: Native 3:2",
+                                  ImVec2(halfW, optH))) {
+                    cfg.display.aspectRatio = isWide
+                        ? aria::config::AspectRatioMode::Authentic_3_2
+                        : aria::config::AspectRatioMode::Widescreen_16_9;
+                    cfgChanged = true;
+                }
+                ImGui::SameLine();
+                const char* fitLabels[] = {"Fit: Aspect Full", "Fit: Stretch Fill", "Fit: Touch Margins"};
+                const int fitIdx = std::clamp(static_cast<int>(cfg.display.screenScaleMode), 0, 2);
+                if (ImGui::Button(fitLabels[fitIdx], ImVec2(halfW, optH))) {
+                    cfg.display.screenScaleMode =
+                        static_cast<aria::config::ScreenScaleMode>((fitIdx + 1) % 3);
+                    cfgChanged = true;
+                }
+
+                // Row 2: Touch Controls + Analog Stick
+                const char* touchLabels[] = {"Touch: Auto (Gamepad)", "Touch: Always On", "Touch: Always Off"};
+                const int touchIdx = std::clamp(static_cast<int>(cfg.controls.touchControlsMode), 0, 2);
+                if (ImGui::Button(touchLabels[touchIdx], ImVec2(halfW, optH))) {
+                    cfg.controls.touchControlsMode =
+                        static_cast<aria::config::TouchControlsMode>((touchIdx + 1) % 3);
+                    cfg.controls.showTouchControls =
+                        (cfg.controls.touchControlsMode != aria::config::TouchControlsMode::AlwaysOff);
+                    cfgChanged = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(cfg.controls.analogToDpad ? "Left Stick: ON" : "Left Stick: OFF",
+                                  ImVec2(halfW, optH))) {
+                    cfg.controls.analogToDpad = !cfg.controls.analogToDpad;
+                    cfgChanged = true;
+                }
+
+                // Row 3: Integer Scaling + Startup Launcher
+                if (ImGui::Button(cfg.display.integerScaling ? "Integer Scale: ON" : "Integer Scale: OFF",
+                                  ImVec2(halfW, optH))) {
+                    cfg.display.integerScaling = !cfg.display.integerScaling;
+                    cfgChanged = true;
+                }
+                ImGui::SameLine();
+                if (ImGui::Button(cfg.paths.showLauncherOnLaunch ? "Launcher on Boot: ON" : "Launcher on Boot: OFF",
+                                  ImVec2(halfW, optH))) {
+                    cfg.paths.showLauncherOnLaunch = !cfg.paths.showLauncherOnLaunch;
+                    cfgChanged = true;
+                }
+
+                if (!wideLayout) {
+                    if (ImGui::Button(cfg.audio.launcherMusic ? "Launcher Music: ON" : "Launcher Music: OFF",
+                                      ImVec2(-1.0f, optH))) {
+                        cfg.audio.launcherMusic = !cfg.audio.launcherMusic;
+                        launcherMusic.SetEnabled(cfg.audio.launcherMusic);
+                        cfgChanged = true;
+                    }
+                }
+
+                if (cfgChanged) {
+                    aria::ui::SaveAndPushConfig();
+                }
+
+                ImGui::EndChild();
+
+                // Bottom Footer Bar
+                ImGui::Spacing();
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextColored(ImVec4(0.66f, 0.68f, 0.78f, 1.0f), "%s",
+                                   wideLayout
+                                       ? "Start / A: Play   |   D-Pad / Left Stick: Navigate   |   In-Game Menu: L3+R3"
+                                       : "Start / A: Play   |   In-Game Menu: L3+R3");
+                ImGui::SameLine();
+                const float exitW = 105.0f * uiScale;
+                const float curX = ImGui::GetCursorPosX();
+                const float targetX = ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - exitW;
+                if (targetX > curX + 8.0f) {
+                    ImGui::SetCursorPosX(targetX);
+                }
+                if (ImGui::Button("Exit", ImVec2(exitW, 30.0f * uiScale))) {
+                    out.cancelled = true;
+                    done = true;
+                }
+            } else {
+            // =================================================================
+            // FILE BROWSER / DIRECT ROM PICKER VIEW
+            // =================================================================
 
             // ---- Title & ROM Requirements Header ----------------------------
             ImGui::TextColored(ImVec4(0.92f, 0.76f, 0.36f, 1.0f),
@@ -677,6 +1217,13 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
 
             // ---- Primary Action Buttons -------------------------------------
             ImGui::BeginDisabled(asyncPickerActive);
+            if (launcherMode) {
+                if (ImGui::Button("< Back to Launcher", ImVec2(180.0f * uiScale, btnHeight))) {
+                    showBrowser = false;
+                    needInitialFocus = true;
+                }
+                ImGui::SameLine();
+            }
             if (nativeAvailable) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.15f, 0.19f, 1.0f));
                 ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.76f, 0.20f, 0.24f, 1.0f));
@@ -693,12 +1240,14 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
                 ImGui::SameLine();
             }
 
-            if (ImGui::Button(showBrowser ? "Hide Built-in Browser" : "Built-in Browser",
-                              ImVec2(190.0f * uiScale, btnHeight))) {
-                showBrowser = !showBrowser;
-                if (showBrowser) browserDirty = true;
+            if (!launcherMode) {
+                if (ImGui::Button(showBrowser ? "Hide Built-in Browser" : "Built-in Browser",
+                                  ImVec2(190.0f * uiScale, btnHeight))) {
+                    showBrowser = !showBrowser;
+                    if (showBrowser) browserDirty = true;
+                }
+                ImGui::SameLine();
             }
-            ImGui::SameLine();
 
             if (ImGui::Button("Scan Folders", ImVec2(140.0f * uiScale, btnHeight))) {
                 scanCommonFolders();
@@ -775,6 +1324,13 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
                     const float actionBarH = 38.0f * uiScale;
                     const float listH = std::max(70.0f, ImGui::GetContentRegionAvail().y - actionBarH);
                     if (ImGui::BeginChild("##FileList", ImVec2(-1.0f, listH), ImGuiChildFlags_Borders)) {
+                        if (ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows) &&
+                            ImGui::IsMouseDragging(ImGuiMouseButton_Left, 10.0f)) {
+                            const float dy = io.MouseDelta.y;
+                            if (std::fabs(dy) > 0.01f) {
+                                ImGui::SetScrollY(ImGui::GetScrollY() - dy);
+                            }
+                        }
                         if (entries.empty()) {
                             ImGui::TextDisabled("No folders or .gba files found in this directory.");
                         }
@@ -892,12 +1448,14 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
                 ImGuiInputTextFlags_EnterReturnsTrue);
             ImGui::SameLine();
             ImGui::BeginDisabled(asyncPickerActive || manualPath[0] == '\0');
-            if (ImGui::Button("Verify & Launch", ImVec2(launchBtnW, 0.0f)) || enterPath) {
+            if (ImGui::Button(launcherMode ? "Verify & Select" : "Verify & Launch",
+                              ImVec2(launchBtnW, 0.0f)) || enterPath) {
                 if (manualPath[0] != '\0') {
                     evaluateCandidate(manualPath, fs::path(manualPath).filename().string(), false);
                 }
             }
             ImGui::EndDisabled();
+            } // end else (file browser / direct picker view)
         }
         ImGui::End();
 
@@ -907,6 +1465,12 @@ RomPickerUiResult RunInteractiveRomPickerWindow(const RomPickerUiOptions& option
         ImGui_ImplSDLRenderer2_RenderDrawData(ImGui::GetDrawData(), renderer);
         SDL_RenderPresent(renderer);
         SDL_Delay(16);
+    }
+
+    launcherMusic.FadeOutAndStop();
+    if (emblemTex) {
+        SDL_DestroyTexture(emblemTex);
+        emblemTex = nullptr;
     }
 
     if (asyncPickerActive) {

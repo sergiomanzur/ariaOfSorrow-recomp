@@ -22,6 +22,7 @@
 #include "state/save_state_browser.hpp"
 #include "ui/rom_picker_ui.hpp"
 
+#include "host_window.h"
 #include "recomp_runtime_ui.h"
 
 namespace aria::ui {
@@ -47,6 +48,11 @@ void PushConfigToSystems() {
     aria::platform::AccessibilityAndDeck::Get().SetConfig(cfg.accessibility);
     aria::gameplay::AchievementSystem::Get().SetConfig(cfg.achievements);
     aria::state::SaveStateBrowser::Get().SetGenerateThumbnails(cfg.saveStates.generateThumbnails);
+    gbarecomp::HostWindow::set_active_touch_controls_mode(static_cast<int>(cfg.controls.touchControlsMode));
+    gbarecomp::HostWindow::set_active_analog_to_dpad(cfg.controls.analogToDpad);
+    gbarecomp::HostWindow::set_active_analog_deadzone(cfg.controls.analogDeadzone);
+    gbarecomp::HostWindow::set_active_screen_fit_mode(static_cast<int>(cfg.display.screenScaleMode));
+    gbarecomp::HostWindow::set_active_integer_scaling(cfg.display.integerScaling);
     const std::filesystem::path cfgDir = std::filesystem::path(ConfigSavePath()).parent_path();
     const std::filesystem::path crashPath = cfgDir.empty() ? std::filesystem::path("aria_crash.log")
                                                            : (cfgDir / "aria_crash.log");
@@ -126,8 +132,12 @@ constexpr const char* kKeyCastleMapSouls     = "gameplay.castle_map_missing_soul
 constexpr const char* kKeyCastleMapBosses    = "gameplay.castle_map_bosses";
 constexpr const char* kKeyCastleMapSecrets   = "gameplay.castle_map_secrets";
 
-// Display & Graphics (incl. 120/144+ Hz Sub-Frame Interpolation)
-constexpr const char* kKeyDisplayIntegerScaling      = "display.integer_scaling";
+// Display & Graphics (incl. Fullscreen Fit, Touch Controls, Analog Stick, 120/144+ Hz Interpolation)
+constexpr const char* kKeyDisplayScreenFit             = "display.screen_fit";
+constexpr const char* kKeyControlsTouchMode            = "controls.touch_controls_mode";
+constexpr const char* kKeyControlsAnalogToDpad         = "controls.analog_to_dpad";
+constexpr const char* kKeyControlsAnalogDeadzone       = "controls.analog_deadzone";
+constexpr const char* kKeyDisplayIntegerScaling        = "display.integer_scaling";
 constexpr const char* kKeyDisplayFilter              = "display.filter";
 constexpr const char* kKeyDisplayFrameInterpolation  = "display.frame_interpolation";
 constexpr const char* kKeyDisplayTargetRefreshRate   = "display.target_refresh_rate";
@@ -160,6 +170,7 @@ constexpr const char* kKeyAudioMasterVol     = "aria_audio.master_volume";
 constexpr const char* kKeyAudioMusicVol      = "aria_audio.music_volume";
 constexpr const char* kKeyAudioSfxVol        = "aria_audio.sfx_volume";
 constexpr const char* kKeyAudioMuteUnfocused = "aria_audio.mute_unfocused";
+constexpr const char* kKeyAudioLauncherMusic = "aria_audio.launcher_music";
 constexpr const char* kKeyAudioMusicPack     = "aria_audio.music_pack";
 constexpr const char* kKeyAudioReloadPack    = "aria_audio.reload_pack";
 
@@ -210,9 +221,10 @@ constexpr const char* kKeyAchEnable          = "achievements.enable";
 constexpr const char* kKeyAchShowToasts      = "achievements.show_toasts";
 constexpr const char* kKeyAchReset           = "achievements.reset";
 
-// System / ROM Selection
-constexpr const char* kKeySystemSelectRom      = "system.select_rom";
-constexpr const char* kKeySystemPromptRomNext  = "system.prompt_rom_next_launch";
+// System / Launcher & ROM Selection
+constexpr const char* kKeySystemShowLauncher     = "system.show_launcher_on_launch";
+constexpr const char* kKeySystemSelectRom        = "system.select_rom";
+constexpr const char* kKeySystemPromptRomNext    = "system.prompt_rom_next_launch";
 
 // Developer / Overlays / P9 Profiler & Crash Diagnostics
 constexpr const char* kKeyDevQuickOverlay    = "developer.show_quick_overlay";
@@ -233,6 +245,18 @@ const char* const kDisplayFilterChoices[] = {
     "AGS-001 Frontlit",
     "AGS-101 Backlit",
     "CRT Aperture Grille",
+};
+
+const char* const kScreenFitChoices[] = {
+    "Fit Aspect",
+    "Stretch Fill",
+    "Touch Margins",
+};
+
+const char* const kTouchControlsModeChoices[] = {
+    "Auto (Gamepad)",
+    "Always On",
+    "Always Off",
 };
 
 const char* const kRefreshRateChoices[] = {
@@ -489,6 +513,26 @@ const RecompRuntimeUiItem kItems[] = {
     },
     // Display & Sub-Frame Interpolation
     {
+        kKeyDisplayScreenFit, "Display", "Fullscreen / Fit",
+        "Fit Aspect fills screen height; Stretch Fill fills 100% of edges; Touch Margins leaves side rails for touch controls.",
+        RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, kScreenFitChoices, 3, nullptr,
+    },
+    {
+        kKeyControlsTouchMode, "Display", "Touch controls",
+        "Auto hides virtual buttons when a gamepad is connected; Always On/Off overrides. L3+R3 or long-press always opens Settings.",
+        RECOMP_RUNTIME_UI_CHOICE, 0, 2, 1, kTouchControlsModeChoices, 3, nullptr,
+    },
+    {
+        kKeyControlsAnalogToDpad, "Display", "Left analog movement",
+        "Allows moving Soma and navigating menus with the controller's left analog stick in addition to the D-pad.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyControlsAnalogDeadzone, "Display", "Analog deadzone (%)",
+        "Thumbstick deadzone threshold before movement registers (10% - 60%).",
+        RECOMP_RUNTIME_UI_INT, 10, 60, 5, nullptr, 0, nullptr,
+    },
+    {
         kKeyDisplayIntegerScaling, "Display", "Integer scaling",
         "Clamps the viewport to whole integer multiples (1x, 2x, 3x, etc.) without fractional shimmer.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
@@ -639,6 +683,11 @@ const RecompRuntimeUiItem kItems[] = {
     {
         kKeyAudioMuteUnfocused, "Audio", "Mute when unfocused",
         "Automatically mutes game audio when the window loses focus.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyAudioLauncherMusic, "Audio", "Launcher background music",
+        "Plays AriaRecomp's original Gothic Baroque soundtrack on the startup launcher screen.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
     },
     {
@@ -832,7 +881,12 @@ const RecompRuntimeUiItem kItems[] = {
         "Clears all locally tracked achievement unlocks in aria_achievements.json.",
         RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
     },
-    // System / ROM Picker
+    // System / Launcher & ROM Picker
+    {
+        kKeySystemShowLauncher, "System", "Show launcher on startup",
+        "Opens the AriaRecomp launcher screen before starting the game so you can change ROMs or quick settings.",
+        RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
     {
         kKeySystemSelectRom, "System", "Select / change GBA ROM...",
         "Opens the platform file picker to select and verify a Castlevania: Aria of Sorrow (USA v1.0) .gba ROM.",
@@ -923,9 +977,19 @@ int AriaUiGet(const char* key, int* valueOut) {
     if (std::strcmp(key, kKeyCastleMapBosses) == 0) { *valueOut = cfg.gameplay.castleMapShowBosses ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyCastleMapSecrets) == 0) { *valueOut = cfg.gameplay.castleMapShowSecretWalls ? 1 : 0; return 1; }
 
+    if (std::strcmp(key, kKeyDisplayScreenFit) == 0) { *valueOut = static_cast<int>(cfg.display.screenScaleMode); return 1; }
+    if (std::strcmp(key, kKeyControlsTouchMode) == 0) { *valueOut = static_cast<int>(cfg.controls.touchControlsMode); return 1; }
+    if (std::strcmp(key, kKeyControlsAnalogToDpad) == 0) { *valueOut = cfg.controls.analogToDpad ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyControlsAnalogDeadzone) == 0) {
+        *valueOut = static_cast<int>(std::lround(std::clamp(cfg.controls.analogDeadzone, 0.10f, 0.60f) * 100.0f));
+        return 1;
+    }
     if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) { *valueOut = cfg.display.integerScaling ? 1 : 0; return 1; }
     if (std::strcmp(key, kKeyDisplayFilter) == 0) { *valueOut = static_cast<int>(cfg.display.displayFilter); return 1; }
     if (std::strcmp(key, kKeyDisplayFrameInterpolation) == 0) { *valueOut = cfg.display.frameInterpolation ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyControlsAnalogDeadzone) == 0) {
+        return cfg.controls.analogToDpad ? 1 : 0;
+    }
     if (std::strcmp(key, kKeyDisplayTargetRefreshRate) == 0) { *valueOut = RefreshRateToIndex(cfg.display.targetRefreshRate); return 1; }
 
     if (std::strcmp(key, kKeyGraphicsAdaptiveWidescreen) == 0) { *valueOut = cfg.graphics.adaptiveWidescreen ? 1 : 0; return 1; }
@@ -961,6 +1025,8 @@ int AriaUiGet(const char* key, int* valueOut) {
         return 1;
     }
     if (std::strcmp(key, kKeyAudioMuteUnfocused) == 0) { *valueOut = cfg.audio.muteOnUnfocused ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeyAudioLauncherMusic) == 0) { *valueOut = cfg.audio.launcherMusic ? 1 : 0; return 1; }
+    if (std::strcmp(key, kKeySystemShowLauncher) == 0) { *valueOut = cfg.paths.showLauncherOnLaunch ? 1 : 0; return 1; }
 
     if (std::strcmp(key, kKeyModsEnable) == 0) { *valueOut = cfg.mods.enableMods ? 1 : 0; return 1; }
 
@@ -1038,7 +1104,16 @@ int AriaUiSet(const char* key, int value) {
     else if (std::strcmp(key, kKeyCastleMapSouls) == 0) { cfg.gameplay.castleMapShowMissingSouls = value != 0; }
     else if (std::strcmp(key, kKeyCastleMapBosses) == 0) { cfg.gameplay.castleMapShowBosses = value != 0; }
     else if (std::strcmp(key, kKeyCastleMapSecrets) == 0) { cfg.gameplay.castleMapShowSecretWalls = value != 0; }
-    else if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) { cfg.display.integerScaling = value != 0; }
+    else if (std::strcmp(key, kKeyDisplayScreenFit) == 0) {
+        cfg.display.screenScaleMode = static_cast<aria::config::ScreenScaleMode>(std::clamp(value, 0, 2));
+    } else if (std::strcmp(key, kKeyControlsTouchMode) == 0) {
+        cfg.controls.touchControlsMode = static_cast<aria::config::TouchControlsMode>(std::clamp(value, 0, 2));
+        cfg.controls.showTouchControls = (cfg.controls.touchControlsMode != aria::config::TouchControlsMode::AlwaysOff);
+    } else if (std::strcmp(key, kKeyControlsAnalogToDpad) == 0) {
+        cfg.controls.analogToDpad = value != 0;
+    } else if (std::strcmp(key, kKeyControlsAnalogDeadzone) == 0) {
+        cfg.controls.analogDeadzone = static_cast<float>(std::clamp(value, 10, 60)) / 100.0f;
+    } else if (std::strcmp(key, kKeyDisplayIntegerScaling) == 0) { cfg.display.integerScaling = value != 0; }
     else if (std::strcmp(key, kKeyDisplayFilter) == 0) {
         cfg.display.displayFilter = static_cast<aria::config::DisplayFilter>(std::clamp(value, 0, 4));
     } else if (std::strcmp(key, kKeyDisplayFrameInterpolation) == 0) {
@@ -1075,6 +1150,8 @@ int AriaUiSet(const char* key, int value) {
     else if (std::strcmp(key, kKeyAudioMusicVol) == 0) { cfg.audio.musicVolume = static_cast<float>(std::clamp(value, 0, 100)) / 100.0f; }
     else if (std::strcmp(key, kKeyAudioSfxVol) == 0) { cfg.audio.sfxVolume = static_cast<float>(std::clamp(value, 0, 100)) / 100.0f; }
     else if (std::strcmp(key, kKeyAudioMuteUnfocused) == 0) { cfg.audio.muteOnUnfocused = value != 0; }
+    else if (std::strcmp(key, kKeyAudioLauncherMusic) == 0) { cfg.audio.launcherMusic = value != 0; }
+    else if (std::strcmp(key, kKeySystemShowLauncher) == 0) { cfg.paths.showLauncherOnLaunch = value != 0; }
     else if (std::strcmp(key, kKeyModsEnable) == 0) { cfg.mods.enableMods = value != 0; }
     else if (std::strcmp(key, kKeyPracticeEnable) == 0) { cfg.practice.enablePracticeTools = value != 0; }
     else if (std::strcmp(key, kKeyPracticeWarpPreset) == 0) { cfg.practice.selectedWarpPreset = std::clamp(value, 0, 21); }
@@ -1275,6 +1352,9 @@ int AriaUiEnabled(const char* key) {
         if (std::strcmp(key, kKeyQolPityThreshold) == 0) return cfg.gameplay.farmPitySystem ? 1 : 0;
         if (std::strcmp(key, kKeyQolSaveNow) == 0) return cfg.gameplay.allowSaveAnywhere ? 1 : 0;
         return 1;
+    }
+    if (std::strcmp(key, kKeyControlsAnalogDeadzone) == 0) {
+        return cfg.controls.analogToDpad ? 1 : 0;
     }
     if (std::strcmp(key, kKeyDisplayTargetRefreshRate) == 0) {
         return cfg.display.frameInterpolation ? 1 : 0;
