@@ -42,6 +42,9 @@ void QolSystem::Initialize(const aria::config::GameplayConfig& config) {
     m_activeLoadoutIndex = 0;
     m_notificationFramesRemaining = 0;
     m_lastNotification.clear();
+    m_pendingCycleDir.store(0, std::memory_order_relaxed);
+    m_pendingSaveSlot.store(-1, std::memory_order_relaxed);
+    m_pendingEquipSlot.store(-1, std::memory_order_relaxed);
     for (auto& slot : m_loadouts) {
         slot = LoadoutPreset{};
     }
@@ -63,6 +66,8 @@ void QolSystem::Update(uint8_t* ewram, size_t ewramSize,
     if (m_recentEnemyFramesRemaining > 0) {
         --m_recentEnemyFramesRemaining;
     }
+
+    ApplyPendingLoadoutActions(ewram, ewramSize);
 
     if (m_config.fastDoorTransitions) {
         ProcessDoorTransitions(ewram, ewramSize, displayBldY);
@@ -149,62 +154,249 @@ void QolSystem::RefreshEquipmentStats(uint8_t* ewram, size_t ewramSize) const {
     WriteLe<int16_t>(ewram + Ewram::CURRENT_DEF, curDef);
 }
 
+namespace {
+bool IsSoulOwned(const uint8_t* ewram, size_t ewramSize, uint32_t invOff, size_t maxPairs, uint8_t soulId) {
+    if (soulId == 0) return true; // 0 = empty/none
+    const size_t idx = static_cast<size_t>(soulId - 1);
+    const size_t byteOff = invOff + (idx >> 1);
+    if (byteOff >= ewramSize || (idx >> 1) >= maxPairs) return false;
+    const uint8_t packed = ewram[byteOff];
+    const uint8_t count = (idx & 1u) ? ((packed >> 4) & 0x0Fu) : (packed & 0x0Fu);
+    return count > 0;
+}
+
+void StopActiveSoulsForSwap(uint8_t* ewram, size_t ewramSize, bool stopBlue, bool stopYellow) {
+    if (stopBlue) {
+        // Mirror BlueSoul_StopAll (third_party/cvaos/src/soul/blue_souls.c:207-232)
+        uint32_t soulFlags = ReadLe<uint32_t>(ewram + Ewram::SOUL_STATE_FLAGS);
+        soulFlags &= ~SoulStateFlags::BLUE_CLEAR_MASK;
+        WriteLe<uint32_t>(ewram + Ewram::SOUL_STATE_FLAGS, soulFlags);
+        for (size_t i = 0; i < 8; ++i) {
+            const uint32_t bp = ReadLe<uint32_t>(ewram + Ewram::ACTIVE_BLUE_SOULS + i * 4);
+            if (bp >= symbols::EWRAM_BASE && bp < symbols::EWRAM_BASE + ewramSize) {
+                const uint32_t bOff = bp - symbols::EWRAM_BASE;
+                if (bOff + Ewram::ENTITY_SIZE <= ewramSize) {
+                    ewram[bOff + EntityOffsets::RENDER_FLAGS_1] |= 0x08; // deleteRequested = 1
+                }
+            }
+            WriteLe<uint32_t>(ewram + Ewram::ACTIVE_BLUE_SOULS + i * 4, 0u);
+        }
+    }
+    if (stopYellow) {
+        // Mirror YellowSoul_Stop (third_party/cvaos/src/soul/blue_souls.c:2845-2879)
+        uint32_t soulFlags = ReadLe<uint32_t>(ewram + Ewram::SOUL_STATE_FLAGS);
+        soulFlags &= SoulStateFlags::YELLOW_KEEP_MASK;
+        WriteLe<uint32_t>(ewram + Ewram::SOUL_STATE_FLAGS, soulFlags);
+        const uint32_t yellowPtr = ReadLe<uint32_t>(ewram + Ewram::ACTIVE_YELLOW_SOUL);
+        if (yellowPtr >= symbols::EWRAM_BASE && yellowPtr < symbols::EWRAM_BASE + ewramSize) {
+            const uint32_t yellowOff = yellowPtr - symbols::EWRAM_BASE;
+            if (yellowOff + Ewram::ENTITY_SIZE <= ewramSize) {
+                ewram[yellowOff + EntityOffsets::RENDER_FLAGS_1] |= 0x08; // deleteRequested = 1
+            }
+        }
+        WriteLe<uint32_t>(ewram + Ewram::ACTIVE_YELLOW_SOUL, 0u);
+    }
+}
+
+void CaptureLoadoutFromEwram(const uint8_t* ewram, LoadoutPreset& out) {
+    out.weapon     = ewram[qol_offsets::kEquippedWeapon];
+    out.redSoul    = ewram[qol_offsets::kEquippedRedSoul];
+    out.blueSoul   = ewram[qol_offsets::kEquippedBlueSoul];
+    out.yellowSoul = ewram[qol_offsets::kEquippedYellowSoul];
+    out.armor      = ewram[qol_offsets::kEquippedArmor];
+    out.accessory  = ewram[qol_offsets::kEquippedAccessory];
+    out.initialized = true;
+}
+
+bool LoadoutsEqual(const LoadoutPreset& a, const LoadoutPreset& b) {
+    return a.weapon == b.weapon && a.redSoul == b.redSoul &&
+           a.blueSoul == b.blueSoul && a.yellowSoul == b.yellowSoul &&
+           a.armor == b.armor && a.accessory == b.accessory;
+}
+} // namespace
+
+bool QolSystem::SaveLoadoutSlot(uint8_t* ewram, size_t ewramSize, int slotIndex) {
+    if (!ewram || ewramSize < 0x20000 || slotIndex < 0 || slotIndex >= 3) return false;
+    CaptureLoadoutFromEwram(ewram, m_loadouts[slotIndex]);
+    m_activeLoadoutIndex = slotIndex;
+    SaveLoadouts();
+    const char label = static_cast<char>('A' + slotIndex);
+    PushNotification(std::string("Saved Current Gear to Preset ") + label, 120);
+    return true;
+}
+
+bool QolSystem::EquipLoadoutSlot(uint8_t* ewram, size_t ewramSize, int slotIndex) {
+    if (!m_config.enableQuickLoadouts || !ewram || ewramSize < 0x20000 ||
+        slotIndex < 0 || slotIndex >= 3) {
+        return false;
+    }
+
+    LoadoutPreset prev{};
+    CaptureLoadoutFromEwram(ewram, prev);
+
+    LoadoutPreset& target = m_loadouts[slotIndex];
+    const char label = static_cast<char>('A' + slotIndex);
+    if (!target.initialized) {
+        target = prev;
+        m_activeLoadoutIndex = slotIndex;
+        SaveLoadouts();
+        PushNotification(
+            std::string("Preset ") + label + " (Saved current gear — edit in Pause Menu to customize)",
+            150);
+        return true;
+    }
+
+    // In live gameplay (GAME_MODE == InGame), validate inventory ownership so
+    // switching saves never equips an item/soul the current save doesn't own.
+    const bool validateOwnership =
+        (ewram[Ewram::GAME_MODE] == static_cast<uint8_t>(TopGameMode::InGame));
+
+    auto chooseOwned = [&](uint8_t desired, uint8_t fallback, uint32_t invOff, size_t invSize, uint8_t noneVal) -> uint8_t {
+        if (!validateOwnership || desired == noneVal) return desired;
+        if (desired < invSize && (invOff + desired) < ewramSize && ewram[invOff + desired] > 0) {
+            return desired;
+        }
+        return fallback;
+    };
+
+    const uint8_t applyWeapon = chooseOwned(target.weapon, prev.weapon, Ewram::WEAPON_INVENTORY, 0x3B, 0xFF);
+    const uint8_t applyArmor = chooseOwned(target.armor, prev.armor, Ewram::ARMOR_INVENTORY, 0x19, 0xFF);
+    uint8_t applyAccessory = target.accessory;
+    if (validateOwnership && target.accessory != 0xFF) {
+        // Accessories are stored in sArmorInfo starting at index 0x19 (25), while
+        // accessoryInventory[0..19] is 0-indexed relative to 0x19.
+        const int accIdx = static_cast<int>(target.accessory) - 0x19;
+        if (accIdx < 0 || accIdx >= 0x14 || ewram[Ewram::ACCESSORY_INVENTORY + accIdx] == 0) {
+            applyAccessory = prev.accessory;
+        }
+    }
+    const uint8_t applyRed = (!validateOwnership || IsSoulOwned(ewram, ewramSize, Ewram::RED_SOUL_INV, 0x1C * 2, target.redSoul))
+        ? target.redSoul : prev.redSoul;
+    const uint8_t applyBlue = (!validateOwnership || IsSoulOwned(ewram, ewramSize, Ewram::BLUE_SOUL_INV, 0x0D * 2, target.blueSoul))
+        ? target.blueSoul : prev.blueSoul;
+    const uint8_t applyYellow = (!validateOwnership || IsSoulOwned(ewram, ewramSize, Ewram::YELLOW_SOUL_INV, 0x12 * 2, target.yellowSoul))
+        ? target.yellowSoul : prev.yellowSoul;
+
+    ewram[qol_offsets::kEquippedWeapon]     = applyWeapon;
+    ewram[qol_offsets::kEquippedRedSoul]    = applyRed;
+    ewram[qol_offsets::kEquippedBlueSoul]   = applyBlue;
+    ewram[qol_offsets::kEquippedYellowSoul] = applyYellow;
+    ewram[qol_offsets::kEquippedArmor]      = applyArmor;
+    ewram[qol_offsets::kEquippedAccessory]  = applyAccessory;
+
+    // Recalculate ATK/DEF/STR/CON/INT/LCK and resistances immediately
+    RefreshEquipmentStats(ewram, ewramSize);
+
+    // Cleanly stop old Blue and/or Yellow soul entities & state flags when changed
+    StopActiveSoulsForSwap(ewram, ewramSize,
+                           applyBlue != prev.blueSoul,
+                           applyYellow != prev.yellowSoul);
+
+    m_activeLoadoutIndex = slotIndex;
+
+    LoadoutPreset applied{};
+    CaptureLoadoutFromEwram(ewram, applied);
+    if (LoadoutsEqual(prev, applied)) {
+        PushNotification(
+            std::string("Preset ") + label + " (Matches current gear — change gear in Pause Menu)",
+            120);
+    } else {
+        const int16_t curAtk = ReadLe<int16_t>(ewram + Ewram::CURRENT_ATK);
+        const int16_t curDef = ReadLe<int16_t>(ewram + Ewram::CURRENT_DEF);
+        char msg[96];
+        std::snprintf(msg, sizeof(msg), "Equipped Preset %c (ATK %d / DEF %d)",
+                      label, static_cast<int>(curAtk), static_cast<int>(curDef));
+        PushNotification(msg, 120);
+    }
+    return true;
+}
+
 void QolSystem::CycleLoadout(uint8_t* ewram, size_t ewramSize, int direction) {
     if (!m_config.enableQuickLoadouts || !ewram || ewramSize < 0x20000) return;
 
-    // Save current equipment into active slot
-    LoadoutPreset& current = m_loadouts[m_activeLoadoutIndex];
-    current.weapon     = ewram[qol_offsets::kEquippedWeapon];
-    current.redSoul    = ewram[qol_offsets::kEquippedRedSoul];
-    current.blueSoul   = ewram[qol_offsets::kEquippedBlueSoul];
-    current.yellowSoul = ewram[qol_offsets::kEquippedYellowSoul];
-    current.armor      = ewram[qol_offsets::kEquippedArmor];
-    current.accessory  = ewram[qol_offsets::kEquippedAccessory];
-    current.initialized = true;
+    // Save current equipment into active slot before switching away
+    CaptureLoadoutFromEwram(ewram, m_loadouts[m_activeLoadoutIndex]);
 
-    const uint8_t prevYellow = current.yellowSoul;
+    const int slots = std::clamp(m_config.quickLoadoutSlots, 2, 3);
+    const int nextIndex = (m_activeLoadoutIndex + direction + slots) % slots;
+    EquipLoadoutSlot(ewram, ewramSize, nextIndex);
+    SaveLoadouts();
+}
 
-    // Advance index
-    int slots = std::clamp(m_config.quickLoadoutSlots, 2, 3);
-    m_activeLoadoutIndex = (m_activeLoadoutIndex + direction + slots) % slots;
+void QolSystem::RequestCycleLoadout(int direction) {
+    m_pendingCycleDir.store(direction >= 0 ? 1 : -1, std::memory_order_release);
+}
 
-    LoadoutPreset& next = m_loadouts[m_activeLoadoutIndex];
-    if (next.initialized) {
-        ewram[qol_offsets::kEquippedWeapon]     = next.weapon;
-        ewram[qol_offsets::kEquippedRedSoul]    = next.redSoul;
-        ewram[qol_offsets::kEquippedBlueSoul]   = next.blueSoul;
-        ewram[qol_offsets::kEquippedYellowSoul] = next.yellowSoul;
-        ewram[qol_offsets::kEquippedArmor]      = next.armor;
-        ewram[qol_offsets::kEquippedAccessory]  = next.accessory;
-
-        // Recalculate ATK/DEF/STR/CON/INT/LCK and resistances immediately
-        RefreshEquipmentStats(ewram, ewramSize);
-
-        // If the equipped yellow soul changed, clear old yellow-soul state flags
-        // and request deletion of the old activeYellowSoulEntity so Player_Soma
-        // cleanly spawns the newly equipped yellow soul on the next frame
-        // (blue_souls.c:2845-2879, player_soma.c:3053).
-        if (next.yellowSoul != prevYellow) {
-            uint32_t soulFlags = ReadLe<uint32_t>(ewram + Ewram::SOUL_STATE_FLAGS);
-            soulFlags &= SoulStateFlags::YELLOW_KEEP_MASK;
-            WriteLe<uint32_t>(ewram + Ewram::SOUL_STATE_FLAGS, soulFlags);
-
-            const uint32_t yellowPtr = ReadLe<uint32_t>(ewram + Ewram::ACTIVE_YELLOW_SOUL);
-            if (yellowPtr >= symbols::EWRAM_BASE && yellowPtr < symbols::EWRAM_BASE + ewramSize) {
-                const uint32_t yellowOff = yellowPtr - symbols::EWRAM_BASE;
-                if (yellowOff + Ewram::ENTITY_SIZE <= ewramSize) {
-                    ewram[yellowOff + EntityOffsets::RENDER_FLAGS_1] |= 0x08; // deleteRequested = 1
-                }
-            }
-            WriteLe<uint32_t>(ewram + Ewram::ACTIVE_YELLOW_SOUL, 0u);
-        }
-    } else {
-        // Initialize newly entered slot with current equipment
-        next = current;
+void QolSystem::RequestSaveLoadout(int slotIndex) {
+    if (slotIndex >= 0 && slotIndex < 3) {
+        m_pendingSaveSlot.store(slotIndex, std::memory_order_release);
     }
+}
 
-    m_notificationFramesRemaining = 120; // 2 seconds at 60 Hz
-    m_lastNotification = "Preset " + std::string(1, static_cast<char>('A' + m_activeLoadoutIndex));
+void QolSystem::RequestEquipLoadout(int slotIndex) {
+    if (slotIndex >= 0 && slotIndex < 3) {
+        m_pendingEquipSlot.store(slotIndex, std::memory_order_release);
+    }
+}
+
+void QolSystem::ApplyPendingLoadoutActions(uint8_t* ewram, size_t ewramSize) {
+    const int saveSlot = m_pendingSaveSlot.exchange(-1, std::memory_order_acq_rel);
+    if (saveSlot >= 0) {
+        SaveLoadoutSlot(ewram, ewramSize, saveSlot);
+    }
+    const int equipSlot = m_pendingEquipSlot.exchange(-1, std::memory_order_acq_rel);
+    if (equipSlot >= 0) {
+        EquipLoadoutSlot(ewram, ewramSize, equipSlot);
+    }
+    const int cycleDir = m_pendingCycleDir.exchange(0, std::memory_order_acq_rel);
+    if (cycleDir != 0) {
+        CycleLoadout(ewram, ewramSize, cycleDir);
+    }
+}
+
+void QolSystem::SetLoadoutsPath(const std::filesystem::path& path) {
+    m_loadoutsPath = path;
+}
+
+bool QolSystem::LoadLoadouts() {
+    if (m_loadoutsPath.empty()) return false;
+    std::ifstream ifs(m_loadoutsPath);
+    if (!ifs.is_open()) return false;
+    std::string line;
+    while (std::getline(ifs, line)) {
+        int slot = -1;
+        unsigned init = 0, w = 0xFF, r = 0, b = 0, y = 0, a = 0xFF, acc = 0xFF;
+        if (std::sscanf(line.c_str(), "slot%d=%u,%u,%u,%u,%u,%u,%u",
+                        &slot, &init, &w, &r, &b, &y, &a, &acc) == 8 &&
+            slot >= 0 && slot < 3) {
+            m_loadouts[slot].initialized = (init != 0);
+            m_loadouts[slot].weapon     = static_cast<uint8_t>(w);
+            m_loadouts[slot].redSoul    = static_cast<uint8_t>(r);
+            m_loadouts[slot].blueSoul   = static_cast<uint8_t>(b);
+            m_loadouts[slot].yellowSoul = static_cast<uint8_t>(y);
+            m_loadouts[slot].armor      = static_cast<uint8_t>(a);
+            m_loadouts[slot].accessory  = static_cast<uint8_t>(acc);
+        }
+    }
+    return true;
+}
+
+bool QolSystem::SaveLoadouts() const {
+    if (m_loadoutsPath.empty()) return false;
+    std::ofstream ofs(m_loadoutsPath, std::ios::trunc);
+    if (!ofs.is_open()) return false;
+    for (int i = 0; i < 3; ++i) {
+        const auto& s = m_loadouts[i];
+        ofs << "slot" << i << "="
+            << (s.initialized ? 1 : 0) << ","
+            << static_cast<unsigned>(s.weapon) << ","
+            << static_cast<unsigned>(s.redSoul) << ","
+            << static_cast<unsigned>(s.blueSoul) << ","
+            << static_cast<unsigned>(s.yellowSoul) << ","
+            << static_cast<unsigned>(s.armor) << ","
+            << static_cast<unsigned>(s.accessory) << "\n";
+    }
+    return true;
 }
 
 std::string QolSystem::GetActiveLoadoutNotification() const {
@@ -547,6 +739,126 @@ void QolSystem::ProcessDoorTransitions(uint8_t* ewram, size_t ewramSize, uint16_
             WriteLe<uint16_t>(ewram + qol_offsets::kSubModeCounter, counter);
         }
     }
+}
+
+bool QolSystem::PrepareFastRoomLoad(uint8_t* ewram, size_t ewramSize,
+                                    uint32_t roomDefAddr,
+                                    uint16_t& ioCameraX, uint16_t& ioCameraY) const {
+    if (!m_config.fastDoorTransitions || !ewram || ewramSize < Ewram::CAMERA_ANCHOR_Y + 2 ||
+        !m_romData || m_romSize < 0x100) {
+        return false;
+    }
+    if (ewram[Ewram::GAME_MODE] != static_cast<uint8_t>(TopGameMode::InGame)) {
+        return false;
+    }
+
+    const uint8_t subMode = ewram[qol_offsets::kSubMode];
+    const uint8_t subModeStep = ewram[qol_offsets::kSubModeStep];
+    const bool isDoorTrans = (subMode == static_cast<uint8_t>(InGameSubMode::RoomTransition));
+    const bool isFadeTrans = (subMode == static_cast<uint8_t>(InGameSubMode::RoomFadeTransition));
+    if ((!isDoorTrans && !isFadeTrans) || subModeStep != 1) {
+        return false;
+    }
+
+    auto readRomU8 = [&](uint32_t addr, uint8_t& out) -> bool {
+        if (addr < symbols::ROM_BASE) return false;
+        const size_t off = static_cast<size_t>(addr - symbols::ROM_BASE);
+        if (off + 1 > m_romSize) return false;
+        out = m_romData[off];
+        return true;
+    };
+    auto readRomU16 = [&](uint32_t addr, uint16_t& out) -> bool {
+        if (addr < symbols::ROM_BASE) return false;
+        const size_t off = static_cast<size_t>(addr - symbols::ROM_BASE);
+        if (off + 2 > m_romSize) return false;
+        out = ReadLe<uint16_t>(m_romData + off);
+        return true;
+    };
+    auto readRomU32 = [&](uint32_t addr, uint32_t& out) -> bool {
+        if (addr < symbols::ROM_BASE) return false;
+        const size_t off = static_cast<size_t>(addr - symbols::ROM_BASE);
+        if (off + 4 > m_romSize) return false;
+        out = ReadLe<uint32_t>(m_romData + off);
+        return true;
+    };
+
+    // Follow RoomDefinition::nextDefinition chain (room_entities.c:604-609)
+    uint32_t defAddr = roomDefAddr;
+    for (int hop = 0; hop < 16; ++hop) {
+        uint16_t marker = 0;
+        if (!readRomU16(defAddr + 0x02u, marker)) return false;
+        if (marker == 0xFFFFu) break;
+        if (!readRomU32(defAddr + 0x04u, defAddr)) return false;
+    }
+
+    uint32_t bgLayersAddr = 0;
+    uint32_t bg1DimsAddr = 0;
+    uint8_t widthCells = 0, heightCells = 0;
+    if (!readRomU32(defAddr + 0x08u, bgLayersAddr) ||
+        !readRomU32(bgLayersAddr + 0x08u, bg1DimsAddr) ||
+        !readRomU8(bg1DimsAddr + 0x00u, widthCells) ||
+        !readRomU8(bg1DimsAddr + 0x01u, heightCells) ||
+        widthCells == 0 || heightCells == 0 || widthCells > 32 || heightCells > 32) {
+        return false;
+    }
+
+    const uint32_t playerPtr = ReadLe<uint32_t>(ewram + Ewram::PLAYER_ENTITY_PTR);
+    if (playerPtr < symbols::EWRAM_BASE || playerPtr + Ewram::ENTITY_SIZE > symbols::EWRAM_BASE + ewramSize) {
+        return false;
+    }
+    const size_t playerOff = static_cast<size_t>(playerPtr - symbols::EWRAM_BASE);
+    const int32_t playerX = static_cast<int32_t>(ReadLe<int16_t>(ewram + playerOff + EntityOffsets::POS_X_INT));
+    const int32_t playerY = static_cast<int32_t>(ReadLe<int16_t>(ewram + playerOff + EntityOffsets::POS_Y_INT));
+
+    // Verified target anchors from room_entities.c:1289 (subMode 3) & :1386 (subMode 5)
+    const int32_t anchorX = isDoorTrans
+        ? static_cast<int32_t>(ReadLe<int16_t>(ewram + Ewram::CAMERA_ANCHOR_X))
+        : 0x78;
+    const int32_t anchorY = isDoorTrans
+        ? static_cast<int32_t>(ReadLe<int16_t>(ewram + Ewram::CAMERA_ANCHOR_Y))
+        : 0x70;
+
+    const int32_t origCamX = static_cast<int32_t>(ioCameraX);
+    const int32_t origCamY = static_cast<int32_t>(ioCameraY);
+    const int32_t worldX = origCamX + playerX;
+    const int32_t worldY = origCamY + playerY;
+
+    // Verified scroll clamps from BgMap_ScrollWithMargin (math_anim.c:992-1128, 1442-1482)
+    int32_t desiredCamX = 0;
+    if (widthCells > 1) {
+        const int32_t maxCamX = static_cast<int32_t>(widthCells) * 256 - 240;
+        desiredCamX = std::clamp(worldX - anchorX, 0, maxCamX);
+    }
+    int32_t desiredCamY = 0x30;
+    if (heightCells > 1) {
+        const int32_t maxCamY = static_cast<int32_t>(heightCells) * 256 - 0xD0;
+        desiredCamY = std::clamp(worldY - anchorY, 0x30, maxCamY);
+    }
+
+    const int32_t dx = desiredCamX - origCamX;
+    const int32_t dy = desiredCamY - origCamY;
+    if (dx == 0 && dy == 0) {
+        return false;
+    }
+
+    ioCameraX = static_cast<uint16_t>(desiredCamX);
+    ioCameraY = static_cast<uint16_t>(desiredCamY);
+
+    // Shift all active scrollWithBg entities by (-dx, -dy) identically to Entity_ScrollWithBg(1)
+    // (third_party/cvaos/src/engine/core.c:495-515, ewram.h:897 bit 1 of RENDER_FLAGS_1).
+    for (size_t slot = 0; slot < 0xD0; ++slot) {
+        const size_t entOff = Ewram::ENTITY_ARRAY + slot * Ewram::ENTITY_SIZE;
+        if (entOff + Ewram::ENTITY_SIZE > ewramSize) break;
+        if ((ewram[entOff + EntityOffsets::RENDER_FLAGS_1] & 0x02u) != 0u) {
+            int32_t px = ReadLe<int32_t>(ewram + entOff + EntityOffsets::POS_X);
+            int32_t py = ReadLe<int32_t>(ewram + entOff + EntityOffsets::POS_Y);
+            px -= (dx << 16);
+            py -= (dy << 16);
+            WriteLe<int32_t>(ewram + entOff + EntityOffsets::POS_X, px);
+            WriteLe<int32_t>(ewram + entOff + EntityOffsets::POS_Y, py);
+        }
+    }
+    return true;
 }
 
 // =========================================================================

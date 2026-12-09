@@ -30,13 +30,19 @@ PATCHES: tuple[SubmodulePatch, ...] = (
         submodule="third_party/gbarecomp",
         patch_file="patches/gbarecomp-0001-windowed-framebuffer-post-process.patch",
         base_commit="19ecf46aca5f306620e56f942e8e49a958320a14",
-        summary="Invoke opts.framebuffer_post_process in both windowed present loops",
+        summary="Invoke opts.framebuffer_post_process and drain full audio ring in both windowed present loops",
     ),
     SubmodulePatch(
         submodule="third_party/gbarecomp",
         patch_file="patches/gbarecomp-0002-handheld-l3r3-fullscreen-touch.patch",
         base_commit="19ecf46aca5f306620e56f942e8e49a958320a14",
-        summary="Add left analog stick movement, L3+R3 settings toggle, live fullscreen/fit & auto touch-controls, and presentation rect query",
+        summary="Add left analog stick movement, L3+R3 settings toggle, live fullscreen/fit & auto touch-controls, presentation rect query, and audio DRC buffer cushion",
+    ),
+    SubmodulePatch(
+        submodule="third_party/gbarecomp",
+        patch_file="patches/gbarecomp-0003-ppu-obj-blend-sram-audio-fixes.patch",
+        base_commit="19ecf46aca5f306620e56f942e8e49a958320a14",
+        summary="Fix PPU BLDCNT bit 4 OBJ darken/brighten, add SRAM_F_V save signature, hold Direct Sound DAC on FIFO underrun, and add click-free RAB crossfades",
     ),
     SubmodulePatch(
         submodule="third_party/recomp-ui",
@@ -48,7 +54,7 @@ PATCHES: tuple[SubmodulePatch, ...] = (
         submodule="third_party/recomp-ui",
         patch_file="patches/recomp-ui-0002-android-font-scale-scrolling.patch",
         base_commit="028fa5c238265090a6596d1256168bb0b69b0e60",
-        summary="Scale child-panel fonts and add D-pad auto-scroll & touch-drag scrolling on Android",
+        summary="Scale child-panel fonts, wrap row labels and descriptions cleanly, and add D-pad auto-scroll & touch-drag scrolling on Android",
     ),
 )
 

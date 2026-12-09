@@ -301,6 +301,91 @@ int main() {
         CHECK(ewram[0x131BF] == 0x2A); // lastUsedRedSoul untouched!
     }
 
+    // =========================================================================
+    // 7. Issue #1 Regression: Loadout Save/Equip, Blue Soul Cleanup & Fast Room Load
+    // =========================================================================
+    std::cout << "[TEST] Loadout Save/Equip, Blue Soul Cleanup & PrepareFastRoomLoad...\n";
+    {
+        auto cfg = qol.GetConfig();
+        cfg.enableQuickLoadouts = true;
+        cfg.fastDoorTransitions = true;
+        qol.Initialize(cfg);
+
+        std::vector<uint8_t> ew(0x40000, 0);
+        ew[Ewram::GAME_MODE] = static_cast<uint8_t>(TopGameMode::InGame);
+        ew[Ewram::SUB_MODE] = static_cast<uint8_t>(InGameSubMode::Playing);
+        // Mark weapon 1 & 2, blue soul 1 & 2 as owned
+        ew[Ewram::WEAPON_INVENTORY + 1] = 1;
+        ew[Ewram::WEAPON_INVENTORY + 2] = 1;
+        ew[Ewram::BLUE_SOUL_INV] = 0x11; // soul 1 (low nibble) and soul 2 (high nibble)
+
+        ew[Ewram::EQUIPPED_WEAPON] = 1;
+        ew[Ewram::EQUIPPED_BLUE_SOUL] = 1;
+        CHECK(qol.SaveLoadoutSlot(ew.data(), ew.size(), 0));
+
+        // Activate a mock Blue Soul entity in slot 5 + set blue soul state bits (0x3F00)
+        const uint32_t blueEntAddr = aria::symbols::EWRAM_BASE + Ewram::ENTITY_ARRAY + 5 * Ewram::ENTITY_SIZE;
+        std::memcpy(ew.data() + Ewram::ACTIVE_BLUE_SOULS, &blueEntAddr, 4);
+        uint32_t sFlags = 0x00001200u;
+        std::memcpy(ew.data() + Ewram::SOUL_STATE_FLAGS, &sFlags, 4);
+
+        ew[Ewram::EQUIPPED_WEAPON] = 2;
+        ew[Ewram::EQUIPPED_BLUE_SOUL] = 2;
+        CHECK(qol.SaveLoadoutSlot(ew.data(), ew.size(), 1));
+
+        // Equip Preset A -> must swap weapon & blue soul AND stop old Blue Soul entity/flags!
+        CHECK(qol.EquipLoadoutSlot(ew.data(), ew.size(), 0));
+        CHECK(ew[Ewram::EQUIPPED_WEAPON] == 1);
+        CHECK(ew[Ewram::EQUIPPED_BLUE_SOUL] == 1);
+        uint32_t afterFlags = 0, afterBluePtr = 0;
+        std::memcpy(&afterFlags, ew.data() + Ewram::SOUL_STATE_FLAGS, 4);
+        std::memcpy(&afterBluePtr, ew.data() + Ewram::ACTIVE_BLUE_SOULS, 4);
+        CHECK((afterFlags & SoulStateFlags::BLUE_CLEAR_MASK) == 0);
+        CHECK(afterBluePtr == 0);
+        CHECK((ew[Ewram::ENTITY_ARRAY + 5 * Ewram::ENTITY_SIZE + EntityOffsets::RENDER_FLAGS_1] & 0x08u) != 0);
+
+        // Verify notification fades out cleanly after 120 frames
+        CHECK(qol.HasRecentLoadoutChange());
+        for (int f = 0; f < 120; ++f) qol.Update(ew.data(), ew.size());
+        CHECK(!qol.HasRecentLoadoutChange());
+
+        // PrepareFastRoomLoad: 3x1 room (widthCells=3 -> maxCamX=528), player at screenX=16, anchorX=120
+        // Starting camX=528 -> worldX=544 -> desiredCamX = clamp(544-120, 0, 528) = 424 (dx = -104)!
+        std::vector<uint8_t> mockRom(0x1000, 0);
+        const uint32_t roomOff = 0x100, layerOff = 0x200, dimsOff = 0x300;
+        const uint16_t marker = 0xFFFFu;
+        const uint32_t layerPtr = aria::symbols::ROM_BASE + layerOff;
+        const uint32_t dimsPtr  = aria::symbols::ROM_BASE + dimsOff;
+        std::memcpy(mockRom.data() + roomOff + 0x02, &marker, 2);
+        std::memcpy(mockRom.data() + roomOff + 0x08, &layerPtr, 4);
+        std::memcpy(mockRom.data() + layerOff + 0x08, &dimsPtr, 4);
+        mockRom[dimsOff + 0] = 3; // widthCells = 3
+        mockRom[dimsOff + 1] = 1; // heightCells = 1
+        qol.SetRomData(mockRom.data(), mockRom.size());
+
+        ew[Ewram::SUB_MODE] = static_cast<uint8_t>(InGameSubMode::RoomTransition);
+        ew[Ewram::SUB_MODE_STEP] = 1;
+        const uint32_t playerAddr = aria::symbols::EWRAM_BASE + Ewram::ENTITY_ARRAY;
+        std::memcpy(ew.data() + Ewram::PLAYER_ENTITY_PTR, &playerAddr, 4);
+        const int32_t pxFixed = 16 << 16;
+        const int32_t pyFixed = 112 << 16;
+        std::memcpy(ew.data() + Ewram::ENTITY_ARRAY + EntityOffsets::POS_X, &pxFixed, 4);
+        std::memcpy(ew.data() + Ewram::ENTITY_ARRAY + EntityOffsets::POS_Y, &pyFixed, 4);
+        ew[Ewram::ENTITY_ARRAY + EntityOffsets::RENDER_FLAGS_1] = 0x02u; // scrollWithBg = 1
+        const int16_t ancX = 0x78, ancY = 0x70;
+        std::memcpy(ew.data() + Ewram::CAMERA_ANCHOR_X, &ancX, 2);
+        std::memcpy(ew.data() + Ewram::CAMERA_ANCHOR_Y, &ancY, 2);
+
+        uint16_t camX = 528, camY = 0x30;
+        CHECK(qol.PrepareFastRoomLoad(ew.data(), ew.size(), aria::symbols::ROM_BASE + roomOff, camX, camY));
+        CHECK(camX == 424);
+        CHECK(camY == 0x30);
+        int16_t newPlayerX = 0;
+        std::memcpy(&newPlayerX, ew.data() + Ewram::ENTITY_ARRAY + EntityOffsets::POS_X_INT, 2);
+        CHECK(newPlayerX == 120); // 16 - (424 - 528) == 120 == cameraAnchorX!
+        qol.SetRomData(nullptr, 0);
+    }
+
     std::cout << "[SUCCESS] All QoL and modern control tests passed!\n";
     return 0;
 }

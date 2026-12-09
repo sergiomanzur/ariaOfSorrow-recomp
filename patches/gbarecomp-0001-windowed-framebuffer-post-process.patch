@@ -1,8 +1,8 @@
 diff --git a/src/runtime/runtime.cpp b/src/runtime/runtime.cpp
-index 9205c13..9ec8186 100644
+index 9205c13..7271de8 100644
 --- a/src/runtime/runtime.cpp
 +++ b/src/runtime/runtime.cpp
-@@ -3273,6 +3273,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+@@ -3273,15 +3273,22 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                                     bus.io().raw(), bus.vram_ptr(), bus.oam_ptr(),
                                     bus.pal_ptr());
                      }
@@ -14,7 +14,22 @@ index 9205c13..9ec8186 100644
                  }
                  if (phase_active) fp_t1 = FramePhaseRing::now_ns();
                  if (present_frame) win.present(live_fb.data());
-@@ -3655,6 +3660,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                 if (phase_active) fp_t2 = FramePhaseRing::now_ns();
+                 int16_t audio_buf[2048];
+-                std::size_t n = bus.audio().drain_samples(audio_buf, 2048);
+-                if (n > 0 && !fast_forward_active) {
+-                    gba_mod_audio_mix(audio_buf, n);
+-                    win.push_audio_samples(audio_buf, n);
++                std::size_t n = 0;
++                while ((n = bus.audio().drain_samples(audio_buf, 2048)) > 0) {
++                    if (!fast_forward_active) {
++                        gba_mod_audio_mix(audio_buf, n);
++                        win.push_audio_samples(audio_buf, n);
++                    }
+                 }
+                 if (phase_active) fp_t3 = FramePhaseRing::now_ns();
+                 pump_host_input();
+@@ -3655,6 +3662,11 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
                                     bus.io().raw(), bus.vram_ptr(), bus.oam_ptr(),
                                     bus.pal_ptr());
                      }
@@ -26,3 +41,20 @@ index 9205c13..9ec8186 100644
                  }
                  if (phase_active) fp_t1 = FramePhaseRing::now_ns();
                  if (present_frame) win.present(live_fb.data());
+@@ -3670,10 +3682,12 @@ int run_game(int argc, char** argv, const RunOptions& opts) {
+                 }
+                 if (phase_active) fp_t2 = FramePhaseRing::now_ns();
+                 int16_t audio_buf[2048];
+-                std::size_t n = bus.audio().drain_samples(audio_buf, 2048);
+-                if (n > 0 && !fast_forward_active) {
+-                    gba_mod_audio_mix(audio_buf, n);
+-                    win.push_audio_samples(audio_buf, n);
++                std::size_t n = 0;
++                while ((n = bus.audio().drain_samples(audio_buf, 2048)) > 0) {
++                    if (!fast_forward_active) {
++                        gba_mod_audio_mix(audio_buf, n);
++                        win.push_audio_samples(audio_buf, n);
++                    }
+                 }
+                 if (phase_active) fp_t3 = FramePhaseRing::now_ns();
+                 pump_host_input();

@@ -13,6 +13,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [0.9.3] - 2026-12-08
+
+Major gameplay accuracy, saving, audio, rendering, and QoL bugfix release resolving all 11 issues reported in [GitHub Issue #1](https://github.com/sergiomanzur/ariaOfSorrow-recomp/issues/1) (full root-cause analysis and live-ROM verification report in `docs/ISSUE_1_INVESTIGATION_AND_FIXES.md`).
+
+### Fixed
+- **Native GBA SRAM Saving & Reloading (`game.toml`, `patches/gbarecomp-0003-ppu-obj-blend-sram-audio-fixes.patch`, `scripts/verify_decomp_symbols.py`)**:
+  - Fixed swapped IWRAM `[[code_copy]]` mappings in `game.toml` where `verifySramFast_Work` (`0x03002140`) and `readSramFast_Work` (`0x030021E0`) were reversed, causing `gVerifySramFast` to execute `readSramFast` and fail every save verification at Save Room statues.
+  - Added `"SRAM_F_V"` AGB fast-SRAM ROM header signature detection in `third_party/gbarecomp/src/gba/gba_rom_header.cpp` so standalone releases without `game.toml` (Windows ZIP, Linux tarball, Android APK) automatically mount 32 KB SRAM.
+  - Added automated `game.toml` SRAM IWRAM region validation to `scripts/verify_decomp_symbols.py`.
+- **PPU Normal-OBJ `BLDCNT` Blending — Dialogue Boxes, Room Transitions & Pause Menu (`patches/gbarecomp-0003-ppu-obj-blend-sram-audio-fixes.patch`)**:
+  - Added `semi_transparent` candidate tracking in both the 240px and widescreen scanline compositors (`third_party/gbarecomp/src/gba/gba_ppu.cpp`) so normal OBJs properly honor `BLDCNT` bit 4 (`OBJ` 1st target) for brightness decrease/increase and alpha blending.
+  - Eliminates Soma's bright white coat obscuring dialogue text boxes (`BLDCNT = 0x00FE, BLDY = 8`), Soma lingering on-screen during black room transitions (`BLDY = 16`), and corrupted menu-tile/palette sprite flashes when opening the Pause Menu (`subMode == 6`).
+- **Audio Crackle / Stutter Elimination (`patches/gbarecomp-0001-*.patch`, `patches/gbarecomp-0002-*.patch`, `patches/gbarecomp-0003-*.patch`, `src/main.cpp`)**:
+  - Drained `bus.audio()` completely in a loop inside both windowed present loops (`runtime.cpp`) instead of capping at 2048 samples per frame (eliminating 6,780+ sample overflow drops across Pause Menu transitions).
+  - Held the last latched Direct Sound DAC sample on brief FIFO starvation and synced `SOUNDCNT_H` / capture slots (`gba_audio.{h,cpp}`).
+  - Added 4 ms click-free linear crossfades across RAB preroll trim, stall-concealment entry/exit, and overflow slips (`recomp_audio_drc.h`), raised the RAB buffer cushion (`target_ms = 75`, `ring_ms = 400`, `preroll_ms = 120`), and eliminated a per-frame `SDL_GameControllerOpen()` handle leak in `src/main.cpp`.
+- **Settings Menu & Feature Overlay Word Wrap (`patches/recomp-ui-0002-android-font-scale-scrolling.patch`, `src/ui/feature_overlay.cpp`)**:
+  - Enabled dynamic multi-line word wrapping for both row labels and descriptions across all 127 settings rows in `runtime_ui_imgui.cpp` and wrapped all 12 tabs of `src/ui/feature_overlay.cpp` with `ImGui::PushTextWrapPos(0.0f)`.
+- **Transparent Mini-Map HUD (`src/main.cpp`)**:
+  - Synchronized the `M` hotkey through `SaveAndPushConfig()`, gated `##MiniMapOverlay` strictly to live gameplay, and rendered a clear 9×9 visited-room castle grid with an always-visible current room cell and player marker.
+- **HD Atmospheric Background Framing (`src/graphics/hd_background_system.{hpp,cpp}`, `src/main.cpp`)**:
+  - Replaced the aggressive dark-pixel luma heuristic (`r <= 14 && g <= 14 && b <= 24`) with strict `GAME_MODE == InGame && SUB_MODE == Playing` gating, pillarbox-bar-only framing (zero active widescreen pixels overwritten), and exact `PAL[0]` outdoor sky matching outside the HUD.
+- **Soul Drop Pity System Hardening (`src/main.cpp`)**:
+  - Restored `g_savedPlayerLuck` cleanly before same-frame multi-kills and stopped incrementing pity counters when Soma already owns 9/9 copies of that enemy's soul.
+- **Permanent Loadout Popup & Functional Quick Loadout Presets (`src/gameplay/qol_system.{hpp,cpp}`, `src/main.cpp`, `src/ui/settings_rows.cpp`, `src/ui/feature_overlay.cpp`)**:
+  - Removed the permanent `else` loadout overlay branch in `##SoulIndicatorOverlay` so loadout swap banners fade out cleanly after ~2 seconds.
+  - Resolved hotkey collisions (`L2` triggered Rewind; `Q` triggered `HK_SKIP_DIALOGUE`) by rebinding Quick Loadouts to `E`, `[` / `]`, `R3` (without `L3`), and `L + Select`, gated to live Soma gameplay.
+  - Added full `BlueSoul_StopAll` entity/flag cleanup (`activeBlueSoulEntities[0..7]` + `~0x3F00`), inventory ownership validation, persistent `aria_loadouts.ini` storage, informative ATK/DEF swap notifications, and explicit **Swap / Save / Equip Preset A/B/C** UI controls.
+- **Fast Room Transitions (`src/gameplay/qol_system.{hpp,cpp}`, `src/main.cpp`, `patches/gbarecomp-0003-ppu-obj-blend-sram-audio-fixes.patch`)**:
+  - Added opt-in `g_bios_hle_fast_decomp` (strictly active during `fastDoorTransitions` room loads in `subMode == 3/5/8`, zero effect in Faithful Core mode) and `QolSystem::PrepareFastRoomLoad` camera pre-centering at `Room_Load` (`0x0800F9EC`), measurably accelerating both standard corridor transitions (`13 -> 8` frames) and doorway fade transitions.
+
+### Added
+- **Regression Unit Tests (`tests/test_graphics_suite.cpp`, `tests/test_qol_suite.cpp`)**: Added automated tests for 240px/284px PPU OBJ `BLDCNT` bit 4 blending, `"SRAM_F_V102"` save detection, `GbaAudio` DAC hold on FIFO starvation, click-free `rab_bridge` crossfades, loadout Save/Equip/Blue-Soul cleanup, notification fade-out, and `PrepareFastRoomLoad`.
+
+---
+
 ## [0.9.2] - 2026-12-08
 
 Major handheld & Android polish release adding **Left Analog Stick movement**, a **Gothic Startup Launcher** with **original Castlevania-inspired Baroque music**, **custom Adaptive APK icons**, **Title Screen `SETTINGS`**, **`L3 + R3`** overlay access, **scaled/scrollable Android menus**, **live fullscreen/fit & auto touch controls**, and **optimized out-of-the-box defaults** across all platforms.

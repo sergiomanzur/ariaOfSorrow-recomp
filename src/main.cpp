@@ -69,6 +69,7 @@ extern "C" int g_ws_pillarbox_left;
 extern "C" int g_ws_pillarbox_right;
 extern "C" unsigned g_ws_view_width;
 extern "C" int (*g_ws_tilemap_provider)(int bg, int hw_x, int screen_y, uint16_t* out_entry);
+extern "C" int g_bios_hle_fast_decomp;
 
 static std::vector<uint8_t> g_romBuffer;
 static std::filesystem::path g_exeDir;
@@ -92,8 +93,26 @@ extern "C" int AriaTilemapProviderCallback(int bg, int hw_x, int screen_y, uint1
 void AriaFramebufferPostProcess(std::uint8_t* rgb, int width, int height) {
     const auto& gfx = aria::config::ConfigSystem::Get().GetConfig().graphics;
     if (gfx.hdBackgrounds && g_activeEwram && g_activeEwramSize >= 0x20000) {
+        const bool pillarLeft = (g_ws_pillarbox != 0 || g_ws_pillarbox_left != 0);
+        const bool pillarRight = (g_ws_pillarbox != 0 || g_ws_pillarbox_right != 0);
+        uint8_t backdropRgb[3] = {0, 0, 0};
+        const uint8_t* backdropPtr = nullptr;
+        if (gba::GbaBus* bus = gbarecomp::active_bus()) {
+            const uint8_t* pal = bus->pal_ptr();
+            if (pal) {
+                const uint16_t c = static_cast<uint16_t>(pal[0] | (pal[1] << 8));
+                const uint8_t r5 = static_cast<uint8_t>(c & 0x1Fu);
+                const uint8_t g5 = static_cast<uint8_t>((c >> 5) & 0x1Fu);
+                const uint8_t b5 = static_cast<uint8_t>((c >> 10) & 0x1Fu);
+                backdropRgb[0] = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+                backdropRgb[1] = static_cast<uint8_t>((g5 << 3) | (g5 >> 2));
+                backdropRgb[2] = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+                backdropPtr = backdropRgb;
+            }
+        }
         aria::graphics::HdBackgroundSystem::Get().CompositeToFramebuffer(
-            rgb, width, height, g_activeEwram, g_activeEwramSize, g_currentFrameCount);
+            rgb, width, height, g_activeEwram, g_activeEwramSize, g_currentFrameCount,
+            pillarLeft, pillarRight, backdropPtr);
     }
     aria::state::SaveStateBrowser::Get().CaptureLiveFramebuffer(rgb, width, height);
     aria::platform::AccessibilityAndDeck::Get().ApplyFramebufferHighContrast(rgb, width, height);
@@ -177,9 +196,21 @@ void AriaFunctionEntryHook(uint32_t entryPc) {
                         }
                     }
 
+                    // Restore any previous temporary Luck boost if multiple enemies
+                    // die on the same frame before AriaEwramFrameWrite runs.
+                    if (g_luckTemporarilyModified) {
+                        int16_t* luckPtr = reinterpret_cast<int16_t*>(
+                            g_activeEwram + aria::gameplay::qol_offsets::kPlayerLuckStat);
+                        *luckPtr = g_savedPlayerLuck;
+                        g_luckTemporarilyModified = false;
+                    }
+
                     // Check if this enemy actually drops a soul (soulRate != 0 && soulIndex != 0)
+                    // and Soma doesn't already hold the 9-soul cap (obj_palette.c:167).
                     const bool hasSoulDrop = enemyDef && (enemyDef[0x12] != 0) && (enemyDef[0x18] != 0);
-                    if (hasSoulDrop) {
+                    const bool canGainSoul = hasSoulDrop &&
+                        (qol.GetEnemySoulCount(g_activeEwram, g_activeEwramSize, enemyId) < 9);
+                    if (canGainSoul) {
                         const bool guaranteeSoul =
                             (cheats.GetConfig().enableCheats && cheats.GetConfig().guaranteedSouls) ||
                             (qol.IsPitySystemEnabled() &&
@@ -208,6 +239,22 @@ void AriaFunctionEntryHook(uint32_t entryPc) {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    // Verified Room_Load (0x0800F9EC): pre-center destination camera when Fast
+    // Room Transitions is enabled so RoomTransition_Update / RoomFadeTransition_Update
+    // skips the multi-frame 8px/frame black-screen scroll loop cleanly.
+    if (entryPc == Functions::ROOM_LOAD && g_activeEwram && g_activeEwramSize >= 0x20000) {
+        auto& qol = aria::gameplay::QolSystem::Get();
+        if (qol.IsFastDoorTransitionsEnabled()) {
+            g_bios_hle_fast_decomp = 1;
+            uint16_t camX = static_cast<uint16_t>(g_cpu.R[1] & 0xFFFFu);
+            uint16_t camY = static_cast<uint16_t>(g_cpu.R[2] & 0xFFFFu);
+            if (qol.PrepareFastRoomLoad(g_activeEwram, g_activeEwramSize, g_cpu.R[0], camX, camY)) {
+                g_cpu.R[1] = camX;
+                g_cpu.R[2] = camY;
             }
         }
     }
@@ -442,6 +489,16 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
         bus_write_u8(aria::symbols::SRAM_BASE + off, val);
     };
     qol.Update(ewram, ewramSize, &bldY, &sramAcc);
+    {
+        const bool fastTransActive =
+            qol.IsFastDoorTransitionsEnabled() &&
+            ewram && ewramSize >= Ewram::SUB_MODE + 1 &&
+            ewram[Ewram::GAME_MODE] == static_cast<uint8_t>(TopGameMode::InGame) &&
+            (ewram[Ewram::SUB_MODE] == static_cast<uint8_t>(InGameSubMode::RoomTransition) ||
+             ewram[Ewram::SUB_MODE] == static_cast<uint8_t>(InGameSubMode::RoomFadeTransition) ||
+             ewram[Ewram::SUB_MODE] == static_cast<uint8_t>(InGameSubMode::RoomJump));
+        g_bios_hle_fast_decomp = fastTransActive ? 1 : 0;
+    }
     aria::state::SaveStateBrowser::Get().PollForNewSaves(ewram, ewramSize);
 
     // P9 Accessibility (Reduce Screen Shake, Reduce Flashing, Hold-to-Turbo)
@@ -554,25 +611,38 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
         aria::graphics::CombatOverlay::Get().Clear();
     }
 
+    const bool canCycleLoadoutLive =
+        (ewramSize >= 0x20000) &&
+        (ewram[Ewram::GAME_MODE] == static_cast<uint8_t>(TopGameMode::InGame)) &&
+        (ewram[Ewram::SUB_MODE] == static_cast<uint8_t>(InGameSubMode::Playing)) &&
+        (ewram[Ewram::CURRENT_CHARACTER] == 0);
+
 #if defined(GBARECOMP_RUNTIME_UI)
-    // Check Keyboard Hotkeys
-    static bool s_prevQKey = false;
+    // Check Keyboard Hotkeys (conflict-free with gbarecomp's Q=SkipDialogue and L2=Rewind)
+    static bool s_prevNextLoadoutKey = false;
+    static bool s_prevPrevLoadoutKey = false;
     static bool s_prevMKey = false;
     static bool s_prevHKey = false;
     const Uint8* ks = SDL_GetKeyboardState(nullptr);
     if (ks) {
-        bool qKey = (ks[SDL_SCANCODE_Q] != 0);
-        if (qKey && !s_prevQKey) {
+        const bool nextLoadoutKey = (ks[SDL_SCANCODE_E] != 0) || (ks[SDL_SCANCODE_RIGHTBRACKET] != 0);
+        if (nextLoadoutKey && !s_prevNextLoadoutKey && canCycleLoadoutLive) {
             qol.CycleLoadout(ewram, ewramSize, 1);
         }
-        s_prevQKey = qKey;
+        s_prevNextLoadoutKey = nextLoadoutKey;
+
+        const bool prevLoadoutKey = (ks[SDL_SCANCODE_LEFTBRACKET] != 0);
+        if (prevLoadoutKey && !s_prevPrevLoadoutKey && canCycleLoadoutLive) {
+            qol.CycleLoadout(ewram, ewramSize, -1);
+        }
+        s_prevPrevLoadoutKey = prevLoadoutKey;
 
         const bool shiftHeld = (ks[SDL_SCANCODE_LSHIFT] != 0 || ks[SDL_SCANCODE_RSHIFT] != 0);
         bool mKey = (ks[SDL_SCANCODE_M] != 0) && !shiftHeld;
         if (mKey && !s_prevMKey) {
-            auto gpCfg = qol.GetConfig();
+            auto& gpCfg = aria::config::ConfigSystem::Get().GetConfig().gameplay;
             gpCfg.transparentMiniMap = !gpCfg.transparentMiniMap;
-            qol.SetConfig(gpCfg);
+            aria::ui::SaveAndPushConfig();
         }
         s_prevMKey = mKey;
 
@@ -639,27 +709,25 @@ void AriaEwramFrameWrite(std::uint8_t* ewram, std::size_t ewramSize) {
         s_prevCtrlS = ctrlS;
     }
 
-    // Check Controller Triggers (L2 / LT)
-    static bool s_prevL2 = false;
-    int numJoysticks = SDL_NumJoysticks();
-    for (int i = 0; i < numJoysticks; ++i) {
-        if (SDL_IsGameController(i)) {
-            SDL_GameController* pad = SDL_GameControllerOpen(i);
-            if (pad) {
-                Sint16 lt = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
-                bool l2Down = (lt > 16000);
-                if (l2Down && !s_prevL2) {
-                    qol.CycleLoadout(ewram, ewramSize, 1);
-                }
-                s_prevL2 = l2Down;
-                break;
-            }
+    // Check Controller Right-Stick Click (R3 without L3) for Quick Loadout Swap.
+    // Uses SDL_GameControllerFromPlayerIndex(0) so we never leak SDL_GameControllerOpen
+    // handles per frame, and avoids colliding with L2/LT (bound to Rewind) or L3+R3 (Settings).
+    static bool s_prevR3Swap = false;
+    if (SDL_GameController* pad = SDL_GameControllerFromPlayerIndex(0)) {
+        const bool l3Down = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_LEFTSTICK) != 0;
+        const bool r3Down = SDL_GameControllerGetButton(pad, SDL_CONTROLLER_BUTTON_RIGHTSTICK) != 0;
+        const bool r3Only = r3Down && !l3Down;
+        if (r3Only && !s_prevR3Swap && canCycleLoadoutLive) {
+            qol.CycleLoadout(ewram, ewramSize, 1);
         }
+        s_prevR3Swap = r3Down;
+    } else {
+        s_prevR3Swap = false;
     }
 #endif
 
     // GBA In-Game Input Combo (L held + Select newly pressed)
-    if (ewramSize >= 0x20) {
+    if (canCycleLoadoutLive) {
         uint16_t heldInput = *reinterpret_cast<const uint16_t*>(ewram + 0x00014);
         uint16_t newInput  = *reinterpret_cast<const uint16_t*>(ewram + 0x00016);
         // Bit 9: L, Bit 2: Select
@@ -701,9 +769,17 @@ void AriaImGuiOverlayRender() {
     const bool inGameMode = g_activeEwram && g_activeEwramSize >= 0x20000 &&
         g_activeEwram[aria::symbols::cvaos_us::Ewram::GAME_MODE] ==
             static_cast<uint8_t>(aria::symbols::cvaos_us::TopGameMode::InGame);
+    const uint8_t inGameSubMode = inGameMode
+        ? g_activeEwram[aria::symbols::cvaos_us::Ewram::SUB_MODE]
+        : 0u;
+    const bool playingSubMode = inGameMode &&
+        (inGameSubMode == static_cast<uint8_t>(aria::symbols::cvaos_us::InGameSubMode::Playing));
+    const bool miniMapSubMode = inGameMode &&
+        (inGameSubMode == static_cast<uint8_t>(aria::symbols::cvaos_us::InGameSubMode::Playing) ||
+         inGameSubMode == static_cast<uint8_t>(aria::symbols::cvaos_us::InGameSubMode::RoomTransition));
 
-    // 2. Transparent Mini-Map Overlay
-    if (inGameMode && qol.IsTransparentMiniMapEnabled()) {
+    // 2. Transparent Mini-Map Overlay (only during active exploration, never over Pause/Map menus)
+    if (miniMapSubMode && qol.IsTransparentMiniMapEnabled()) {
         int playerX = 0, playerY = 0;
         std::vector<aria::gameplay::MiniMapCell> cells;
         qol.QueryLocalMiniMap(g_activeEwram, g_activeEwramSize, playerX, playerY, cells);
@@ -718,91 +794,105 @@ void AriaImGuiOverlayRender() {
             ImVec2 p0 = ImGui::GetCursorScreenPos();
             constexpr float kCellSize = 10.0f;
             constexpr float kCellSpacing = 1.0f;
+            constexpr float kCellPitch = kCellSize + kCellSpacing;
 
-            float mapWidth = 9 * (kCellSize + kCellSpacing);
-            float mapHeight = 9 * (kCellSize + kCellSpacing);
+            const float mapWidth = 9 * kCellPitch;
+            const float mapHeight = 9 * kCellPitch;
             ImGui::Dummy(ImVec2(mapWidth, mapHeight));
 
+            // Draw subtle 9x9 background grid so the minimap frame is legible even in unmapped zones
+            for (int gy = 0; gy < 9; ++gy) {
+                for (int gx = 0; gx < 9; ++gx) {
+                    ImVec2 gMin(p0.x + gx * kCellPitch, p0.y + gy * kCellPitch);
+                    ImVec2 gMax(gMin.x + kCellSize, gMin.y + kCellSize);
+                    drawList->AddRect(gMin, gMax, IM_COL32(70, 80, 105, 55), 1.5f);
+                }
+            }
+
+            bool playerCellDrawn = false;
             for (const auto& cell : cells) {
                 int relX = cell.x - (playerX - 4);
                 int relY = cell.y - (playerY - 4);
                 if (relX < 0 || relX >= 9 || relY < 0 || relY >= 9) continue;
 
-                ImVec2 cellMin(p0.x + relX * (kCellSize + kCellSpacing),
-                               p0.y + relY * (kCellSize + kCellSpacing));
+                ImVec2 cellMin(p0.x + relX * kCellPitch, p0.y + relY * kCellPitch);
                 ImVec2 cellMax(cellMin.x + kCellSize, cellMin.y + kCellSize);
 
                 if (cell.isSaveRoom && (cell.visited || cell.revealed)) {
-                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(215, 45, 55, 220), 2.0f);
+                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(215, 45, 55, 225), 2.0f);
                 } else if (cell.isWarpRoom && (cell.visited || cell.revealed)) {
-                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(225, 195, 40, 220), 2.0f);
+                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(225, 195, 40, 225), 2.0f);
                 } else if (cell.visited) {
-                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(40, 110, 220, 200), 2.0f);
+                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(45, 118, 230, 215), 2.0f);
                 } else if (cell.revealed) {
-                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(80, 80, 90, 160), 2.0f);
-                } else {
-                    drawList->AddRect(cellMin, cellMax, IM_COL32(50, 50, 60, 100), 2.0f);
+                    drawList->AddRectFilled(cellMin, cellMax, IM_COL32(90, 95, 110, 175), 2.0f);
                 }
+                drawList->AddRect(cellMin, cellMax, IM_COL32(205, 225, 255, 160), 2.0f);
 
                 if (cell.x == playerX && cell.y == playerY) {
-                    ImVec2 center((cellMin.x + cellMax.x) * 0.5f, (cellMin.y + cellMax.y) * 0.5f);
-                    drawList->AddCircleFilled(center, 3.5f, IM_COL32(255, 225, 30, 255));
+                    playerCellDrawn = true;
                 }
             }
+
+            // Always draw the current cell highlight + player indicator at center (4, 4),
+            // including in areas like Chaotic Realm / Boss Rush that don't mark mapCells.
+            ImVec2 pCellMin(p0.x + 4 * kCellPitch, p0.y + 4 * kCellPitch);
+            ImVec2 pCellMax(pCellMin.x + kCellSize, pCellMin.y + kCellSize);
+            if (!playerCellDrawn) {
+                drawList->AddRectFilled(pCellMin, pCellMax, IM_COL32(45, 118, 230, 140), 2.0f);
+                drawList->AddRect(pCellMin, pCellMax, IM_COL32(230, 240, 255, 200), 2.0f);
+            }
+            ImVec2 center((pCellMin.x + pCellMax.x) * 0.5f, (pCellMin.y + pCellMax.y) * 0.5f);
+            drawList->AddCircleFilled(center, 3.5f, IM_COL32(255, 225, 30, 255));
         }
         ImGui::End();
     }
 
-    // 3. Enemy Soul Indicator Badge
-    if (inGameMode && qol.IsEnemySoulIndicatorsEnabled()) {
+    // 3. Enemy Soul Indicator Badge (only visible while targeting an enemy; fades out cleanly)
+    if (playingSubMode && qol.IsEnemySoulIndicatorsEnabled() && qol.HasRecentEnemy()) {
         ImGui::SetNextWindowPos(ImVec2(16.0f, displayH - 16.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
         ImGui::SetNextWindowBgAlpha(0.75f);
         ImGuiWindowFlags soulFlags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
                                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing |
                                      ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoMove;
         if (ImGui::Begin("##SoulIndicatorOverlay", nullptr, soulFlags)) {
-            if (qol.HasRecentEnemy()) {
-                uint16_t enemyId = qol.GetRecentTargetEnemy();
-                int soulCount = qol.GetEnemySoulCount(g_activeEwram, g_activeEwramSize, enemyId);
-                uint32_t language = *reinterpret_cast<const uint32_t*>(
-                    g_activeEwram + aria::symbols::cvaos_us::Ewram::LANGUAGE);
-                std::string enemyName = qol.GetEnemyName(enemyId, language);
-                ImGui::TextColored(ImVec4(0.8f, 0.4f, 1.0f, 1.0f), "Target: %s", enemyName.c_str());
-                ImGui::SameLine();
-                if (soulCount > 0) {
-                    ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "[Soul: %d/9]", soulCount);
-                } else {
-                    ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "[Soul: 0/9 Uncollected]");
-                }
-                if (qol.GetConfig().showEnemyWeaknesses && !g_romBuffer.empty() &&
-                    enemyId < aria::symbols::cvaos_us::RomTables::ENEMY_COUNT) {
-                    using namespace aria::symbols::cvaos_us;
-                    const size_t tplOff = RomTables::ENEMY_DATA +
-                        static_cast<size_t>(enemyId) * RomTables::ENEMY_ENTRY_SIZE;
-                    if (tplOff + RomTables::ENEMY_ENTRY_SIZE <= g_romBuffer.size()) {
-                        uint16_t weakMask = 0, resMask = 0;
-                        std::memcpy(&weakMask, g_romBuffer.data() + tplOff + EnemyTemplateOffsets::WEAKNESS, 2);
-                        std::memcpy(&resMask, g_romBuffer.data() + tplOff + EnemyTemplateOffsets::RESIST, 2);
-                        const auto weaks = aria::graphics::CombatOverlay::FormatAttributeTags(weakMask);
-                        const auto resists = aria::graphics::CombatOverlay::FormatAttributeTags(resMask);
-                        if (!weaks.empty() || !resists.empty()) {
-                            std::string line;
-                            if (!weaks.empty()) {
-                                line += "Weak:";
-                                for (const auto& t : weaks) { line += ' '; line += t.shortCode; }
-                            }
-                            if (!resists.empty()) {
-                                if (!line.empty()) line += "  |  ";
-                                line += "Res:";
-                                for (const auto& t : resists) { line += ' '; line += t.shortCode; }
-                            }
-                            ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.55f, 1.0f), "%s", line.c_str());
+            uint16_t enemyId = qol.GetRecentTargetEnemy();
+            int soulCount = qol.GetEnemySoulCount(g_activeEwram, g_activeEwramSize, enemyId);
+            uint32_t language = *reinterpret_cast<const uint32_t*>(
+                g_activeEwram + aria::symbols::cvaos_us::Ewram::LANGUAGE);
+            std::string enemyName = qol.GetEnemyName(enemyId, language);
+            ImGui::TextColored(ImVec4(0.8f, 0.4f, 1.0f, 1.0f), "Target: %s", enemyName.c_str());
+            ImGui::SameLine();
+            if (soulCount > 0) {
+                ImGui::TextColored(ImVec4(0.4f, 1.0f, 0.4f, 1.0f), "[Soul: %d/9]", soulCount);
+            } else {
+                ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "[Soul: 0/9 Uncollected]");
+            }
+            if (qol.GetConfig().showEnemyWeaknesses && !g_romBuffer.empty() &&
+                enemyId < aria::symbols::cvaos_us::RomTables::ENEMY_COUNT) {
+                using namespace aria::symbols::cvaos_us;
+                const size_t tplOff = RomTables::ENEMY_DATA +
+                    static_cast<size_t>(enemyId) * RomTables::ENEMY_ENTRY_SIZE;
+                if (tplOff + RomTables::ENEMY_ENTRY_SIZE <= g_romBuffer.size()) {
+                    uint16_t weakMask = 0, resMask = 0;
+                    std::memcpy(&weakMask, g_romBuffer.data() + tplOff + EnemyTemplateOffsets::WEAKNESS, 2);
+                    std::memcpy(&resMask, g_romBuffer.data() + tplOff + EnemyTemplateOffsets::RESIST, 2);
+                    const auto weaks = aria::graphics::CombatOverlay::FormatAttributeTags(weakMask);
+                    const auto resists = aria::graphics::CombatOverlay::FormatAttributeTags(resMask);
+                    if (!weaks.empty() || !resists.empty()) {
+                        std::string line;
+                        if (!weaks.empty()) {
+                            line += "Weak:";
+                            for (const auto& t : weaks) { line += ' '; line += t.shortCode; }
                         }
+                        if (!resists.empty()) {
+                            if (!line.empty()) line += "  |  ";
+                            line += "Res:";
+                            for (const auto& t : resists) { line += ' '; line += t.shortCode; }
+                        }
+                        ImGui::TextColored(ImVec4(0.95f, 0.85f, 0.55f, 1.0f), "%s", line.c_str());
                     }
                 }
-            } else {
-                int loadout = qol.GetActiveLoadoutIndex() + 1;
-                ImGui::TextColored(ImVec4(0.7f, 0.7f, 0.9f, 1.0f), "Loadout Preset %d [Q / L2 to Swap]", loadout);
             }
         }
         ImGui::End();
@@ -1146,26 +1236,32 @@ bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
     if (contains("\"set_qol\"")) {
         auto& qol = aria::gameplay::QolSystem::Get();
         auto cfg = qol.GetConfig();
+        auto boolValFor = [&](const char* key) -> bool {
+            const std::string k = std::string("\"") + key + "\"";
+            if (contains((k + ": false").c_str()) || contains((k + ":false").c_str())) return false;
+            if (contains("\"value\": false") || contains("\"value\":false")) return false;
+            return true;
+        };
         if (contains("\"quick_loadouts\"")) {
-            cfg.enableQuickLoadouts = !contains("\"value\": false") && !contains("\"value\":false");
+            cfg.enableQuickLoadouts = boolValFor("quick_loadouts");
         }
         if (contains("\"fix_luck\"")) {
-            cfg.fixLuckStat = !contains("\"value\": false") && !contains("\"value\":false");
+            cfg.fixLuckStat = boolValFor("fix_luck");
         }
         if (contains("\"soul_pity\"")) {
-            cfg.farmPitySystem = !contains("\"value\": false") && !contains("\"value\":false");
+            cfg.farmPitySystem = boolValFor("soul_pity");
         }
         if (contains("\"transparent_minimap\"")) {
-            cfg.transparentMiniMap = !contains("\"value\": false") && !contains("\"value\":false");
+            cfg.transparentMiniMap = boolValFor("transparent_minimap");
         }
         if (contains("\"soul_indicators\"")) {
-            cfg.enemySoulIndicators = !contains("\"value\": false") && !contains("\"value\":false");
+            cfg.enemySoulIndicators = boolValFor("soul_indicators");
         }
         if (contains("\"fast_doors\"")) {
-            cfg.fastDoorTransitions = !contains("\"value\": false") && !contains("\"value\":false");
+            cfg.fastDoorTransitions = boolValFor("fast_doors");
         }
         if (contains("\"fast_text\"")) {
-            cfg.fastText = !contains("\"value\": false") && !contains("\"value\":false");
+            cfg.fastText = boolValFor("fast_text");
         }
         qol.SetConfig(cfg);
         out = "{\"ok\":true}";
@@ -1188,11 +1284,81 @@ bool AriaCustomTcpCommand(std::string_view req, std::string& out) {
 
     if (contains("\"cycle_loadout\"")) {
         if (g_activeEwram && g_activeEwramSize >= 0x20000) {
-            aria::gameplay::QolSystem::Get().CycleLoadout(g_activeEwram, g_activeEwramSize, 1);
-            out = "{\"ok\":true}";
+            auto& qol = aria::gameplay::QolSystem::Get();
+            qol.CycleLoadout(g_activeEwram, g_activeEwramSize, 1);
+            out = "{\"ok\":true,\"active_slot\":" + std::to_string(qol.GetActiveLoadoutIndex()) +
+                  ",\"has_notification\":" + (qol.HasRecentLoadoutChange() ? "true" : "false") +
+                  ",\"notification\":\"" + qol.GetActiveLoadoutNotification() + "\"}";
             return true;
         }
         out = "{\"ok\":false,\"error\":\"EWRAM not ready\"}";
+        return true;
+    }
+
+    if (contains("\"save_loadout\"")) {
+        if (g_activeEwram && g_activeEwramSize >= 0x20000) {
+            int slot = 0;
+            size_t pos = req.find("\"slot\"");
+            if (pos != std::string_view::npos) {
+                size_t colon = req.find(':', pos);
+                if (colon != std::string_view::npos) slot = std::atoi(req.data() + colon + 1);
+            }
+            auto& qol = aria::gameplay::QolSystem::Get();
+            const bool ok = qol.SaveLoadoutSlot(g_activeEwram, g_activeEwramSize, slot);
+            out = "{\"ok\":" + std::string(ok ? "true" : "false") +
+                  ",\"slot\":" + std::to_string(slot) +
+                  ",\"notification\":\"" + qol.GetActiveLoadoutNotification() + "\"}";
+            return true;
+        }
+        out = "{\"ok\":false,\"error\":\"EWRAM not ready\"}";
+        return true;
+    }
+
+    if (contains("\"equip_loadout\"")) {
+        if (g_activeEwram && g_activeEwramSize >= 0x20000) {
+            int slot = 0;
+            size_t pos = req.find("\"slot\"");
+            if (pos != std::string_view::npos) {
+                size_t colon = req.find(':', pos);
+                if (colon != std::string_view::npos) slot = std::atoi(req.data() + colon + 1);
+            }
+            auto& qol = aria::gameplay::QolSystem::Get();
+            const bool ok = qol.EquipLoadoutSlot(g_activeEwram, g_activeEwramSize, slot);
+            out = "{\"ok\":" + std::string(ok ? "true" : "false") +
+                  ",\"active_slot\":" + std::to_string(qol.GetActiveLoadoutIndex()) +
+                  ",\"notification\":\"" + qol.GetActiveLoadoutNotification() + "\"}";
+            return true;
+        }
+        out = "{\"ok\":false,\"error\":\"EWRAM not ready\"}";
+        return true;
+    }
+
+    if (contains("\"qol_status\"")) {
+        auto& qol = aria::gameplay::QolSystem::Get();
+        uint16_t enemyId = 0;
+        size_t pos = req.find("\"enemy_id\"");
+        if (pos != std::string_view::npos) {
+            size_t colon = req.find(':', pos);
+            if (colon != std::string_view::npos) enemyId = static_cast<uint16_t>(std::atoi(req.data() + colon + 1));
+        }
+        int px = 0, py = 0;
+        std::vector<aria::gameplay::MiniMapCell> cells;
+        if (g_activeEwram && g_activeEwramSize >= 0x20000) {
+            qol.QueryLocalMiniMap(g_activeEwram, g_activeEwramSize, px, py, cells);
+        }
+        char buf[384];
+        std::snprintf(buf, sizeof(buf),
+            "{\"ok\":true,\"active_loadout\":%d,\"has_loadout_notif\":%s,"
+            "\"has_recent_enemy\":%s,\"dry_kills\":%u,\"pity_threshold\":%d,"
+            "\"minimap_enabled\":%s,\"minimap_x\":%d,\"minimap_y\":%d,\"minimap_cells\":%zu}",
+            qol.GetActiveLoadoutIndex(),
+            qol.HasRecentLoadoutChange() ? "true" : "false",
+            qol.HasRecentEnemy() ? "true" : "false",
+            qol.GetEnemyDryKills(enemyId),
+            qol.GetConfig().soulPityThreshold,
+            qol.IsTransparentMiniMapEnabled() ? "true" : "false",
+            px, py, cells.size());
+        out = buf;
         return true;
     }
 
@@ -1555,7 +1721,7 @@ int main(int argc, char* argv[]) {
 #endif
 
 #ifndef ARIA_RECOMP_VERSION
-#define ARIA_RECOMP_VERSION "0.9.2"
+#define ARIA_RECOMP_VERSION "0.9.3"
 #endif
 
     for (int i = 1; i < argc; ++i) {
@@ -1583,7 +1749,7 @@ int main(int argc, char* argv[]) {
                       << "  F11                Performance Profiler HUD\n"
                       << "  F12                Visual Save-State Browser (10 slots)\n"
                       << "  N / Shift+M        Interactive Castle Completionist Map\n"
-                      << "  M / Q / B / H      Mini-Map / Loadout / HD Background / Hitboxes\n"
+                      << "  M / E / B / H      Mini-Map / Loadout / HD Background / Hitboxes\n"
                       << "  Ctrl+S             Native SRAM Save Anywhere\n";
             return 0;
         }
@@ -2008,6 +2174,8 @@ int main(int argc, char* argv[]) {
         auto& qolSys = aria::gameplay::QolSystem::Get();
         qolSys.SetSeenCutscenesPath(exeDir / "aria_seen_cutscenes.txt");
         qolSys.LoadSeenCutscenes();
+        qolSys.SetLoadoutsPath(exeDir / "aria_loadouts.ini");
+        qolSys.LoadLoadouts();
     }
 
     g_ws_tilemap_provider = &AriaTilemapProviderCallback;

@@ -105,6 +105,10 @@ constexpr const char* kKeyRevealMap          = "cheats.reveal_map";
 
 // Quality of Life & Modern Gameplay
 constexpr const char* kKeyQolQuickLoadouts   = "gameplay.quick_loadouts";
+constexpr const char* kKeyQolCycleLoadout    = "gameplay.cycle_loadout";
+constexpr const char* kKeyQolSaveLoadoutA    = "gameplay.save_loadout_a";
+constexpr const char* kKeyQolSaveLoadoutB    = "gameplay.save_loadout_b";
+constexpr const char* kKeyQolSaveLoadoutC    = "gameplay.save_loadout_c";
 constexpr const char* kKeyQolFixLuck         = "gameplay.fix_luck";
 constexpr const char* kKeyQolSoulPity        = "gameplay.soul_pity";
 constexpr const char* kKeyQolPityThreshold   = "gameplay.pity_threshold";
@@ -376,8 +380,28 @@ const RecompRuntimeUiItem kItems[] = {
     // Modern Gameplay & Controls
     {
         kKeyQolQuickLoadouts, "Gameplay", "Quick loadout presets",
-        "Cycle active Soul and Weapon loadout presets on L2/LT or Q without opening pause menu.",
+        "Cycle active Soul and Weapon loadout presets with E, [ / ], R3, or L+Select without opening the pause menu.",
         RECOMP_RUNTIME_UI_BOOL, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolCycleLoadout, "Gameplay", "Swap to next loadout preset",
+        "Cycles between configured Presets A, B, and C immediately.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolSaveLoadoutA, "Gameplay", "Save current gear to Preset A",
+        "Stores Soma's currently equipped weapon, armor, accessory, and souls into Preset A.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolSaveLoadoutB, "Gameplay", "Save current gear to Preset B",
+        "Stores Soma's currently equipped weapon, armor, accessory, and souls into Preset B.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
+    },
+    {
+        kKeyQolSaveLoadoutC, "Gameplay", "Save current gear to Preset C",
+        "Stores Soma's currently equipped weapon, armor, accessory, and souls into Preset C.",
+        RECOMP_RUNTIME_UI_ACTION, 0, 0, 0, nullptr, 0, nullptr,
     },
     {
         kKeyQolFixLuck, "Gameplay", "Fix Luck stat bug",
@@ -1239,6 +1263,23 @@ int AriaUiAction(const char* key) {
         aria::gameplay::QolSystem::Get().RequestSaveAnywhere();
         return 1;
     }
+    if (std::strcmp(key, kKeyQolCycleLoadout) == 0) {
+        if (!cfg.gameplay.enableQuickLoadouts) return 0;
+        aria::gameplay::QolSystem::Get().RequestCycleLoadout(1);
+        return 1;
+    }
+    if (std::strcmp(key, kKeyQolSaveLoadoutA) == 0) {
+        aria::gameplay::QolSystem::Get().RequestSaveLoadout(0);
+        return 1;
+    }
+    if (std::strcmp(key, kKeyQolSaveLoadoutB) == 0) {
+        aria::gameplay::QolSystem::Get().RequestSaveLoadout(1);
+        return 1;
+    }
+    if (std::strcmp(key, kKeyQolSaveLoadoutC) == 0) {
+        aria::gameplay::QolSystem::Get().RequestSaveLoadout(2);
+        return 1;
+    }
     if (std::strcmp(key, kKeyPracticeWarpNow) == 0) {
         if (!cfg.practice.enablePracticeTools) return 0;
         return aria::gameplay::PracticeRandomizer::Get().RequestPresetWarp(
@@ -1349,6 +1390,12 @@ int AriaUiEnabled(const char* key) {
     const auto& cfg = aria::config::ConfigSystem::Get().GetConfig();
 
     if (std::strncmp(key, "gameplay.", 9) == 0) {
+        if (std::strcmp(key, kKeyQolCycleLoadout) == 0 ||
+            std::strcmp(key, kKeyQolSaveLoadoutA) == 0 ||
+            std::strcmp(key, kKeyQolSaveLoadoutB) == 0 ||
+            std::strcmp(key, kKeyQolSaveLoadoutC) == 0) {
+            return cfg.gameplay.enableQuickLoadouts ? 1 : 0;
+        }
         if (std::strcmp(key, kKeyQolPityThreshold) == 0) return cfg.gameplay.farmPitySystem ? 1 : 0;
         if (std::strcmp(key, kKeyQolSaveNow) == 0) return cfg.gameplay.allowSaveAnywhere ? 1 : 0;
         return 1;

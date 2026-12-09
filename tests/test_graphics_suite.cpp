@@ -11,6 +11,12 @@
 #include "graphics/hd_dialogue_parser.hpp"
 #include "symbols/cvaos_symbols.hpp"
 
+#include "gba_audio.h"
+#include "gba_ppu.h"
+#include "gba_rom_header.h"
+#define RECOMP_AUDIO_DRC_IMPL
+#include "recomp_audio_drc.h"
+
 // Symbols defined in gbarecomp
 extern "C" int g_ws_pillarbox;
 extern "C" int g_ws_pillarbox_left;
@@ -490,6 +496,122 @@ int main() {
 
         interp.Reset();
         std::cout << "  -> 120/144+ Hz Sub-Frame Interpolation: PASSED\n\n";
+    }
+
+    // =========================================================================
+    // 7. Issue #1 Core Regression Tests: PPU OBJ BLDCNT bit 4, SRAM_F_V,
+    //    Direct Sound DAC Hold, and Click-Free RAB Crossfades
+    // =========================================================================
+    std::cout << "[TEST] GBA PPU Normal OBJ BLDCNT Bit 4 Darken (240px & 284px)...\n";
+    {
+        auto testPpuObjDarken = [](uint32_t marginX) -> bool {
+            gba::GbaPpu ppu;
+            ppu.set_view_margins(marginX, marginX, 0, 0);
+            const uint32_t w = ppu.render_width();
+            const uint32_t h = ppu.render_height();
+            std::vector<uint8_t> io(0x400, 0), vram(96 * 1024, 0), oam(1024, 0), pal(1024, 0);
+            // Set OBJ palette entry 1 = pure white (0x7FFF) at pal[0x202..0x203]
+            pal[0x202] = 0xFF;
+            pal[0x203] = 0x7F;
+            // Set OBJ tile 0 (at VRAM 0x10000) to color index 1 across all 8x8 pixels
+            for (int i = 0; i < 32; ++i) vram[0x10000 + i] = 0x11;
+            // OAM[0]: normal OBJ (obj_mode=0), 8x8, at (x=100, y=100), tile=0, pal=0
+            oam[0] = 100; oam[1] = 0x00; // Y=100, normal mode
+            oam[2] = 100; oam[3] = 0x00; // X=100, 8x8
+            oam[4] = 0;   oam[5] = 0x00; // tile=0, prio=0
+            // Hide remaining OAM entries (Y=160)
+            for (int s = 1; s < 128; ++s) oam[s * 8] = 160;
+
+            const uint16_t dispcnt = 0x1040u; // OBJ enable + 1D mapping
+            std::vector<uint8_t> fb(w * h * 3, 0);
+
+            // Case A: Dialogue darken (BLDCNT=0x00FE: effect=3 Darken, target1=OBJ|BG1-3|BD; BLDY=8 -> 50%)
+            io[0x50] = 0xFE; io[0x51] = 0x00;
+            io[0x54] = 8;    io[0x55] = 0;
+            ppu.render(fb.data(), dispcnt, io.data(), vram.data(), oam.data(), pal.data());
+            const size_t pxOff = (102u * w + (102u + marginX)) * 3u;
+            if (fb[pxOff] > 140 || fb[pxOff] < 100) return false;
+
+            // Case B: Full fade to black (BLDCNT=0x00FF, BLDY=16 -> 0,0,0 — fixes Pause #11 & RoomTransition #10b!)
+            io[0x50] = 0xFF; io[0x51] = 0x00;
+            io[0x54] = 16;   io[0x55] = 0;
+            ppu.render(fb.data(), dispcnt, io.data(), vram.data(), oam.data(), pal.data());
+            if (fb[pxOff] != 0 || fb[pxOff + 1] != 0 || fb[pxOff + 2] != 0) return false;
+            return true;
+        };
+        g_ws_pillarbox = 0;
+        g_ws_pillarbox_left = 0;
+        g_ws_pillarbox_right = 0;
+        CHECK(testPpuObjDarken(0));   // 240x160 render_scanline_internal
+        CHECK(testPpuObjDarken(22));  // 284x160 render_scanline_wide
+        std::cout << "  -> GBA PPU Normal OBJ BLDCNT Bit 4 Darken: PASSED\n\n";
+    }
+
+    std::cout << "[TEST] GBA ROM Save Signature SRAM_F_V102 Detection...\n";
+    {
+        std::vector<uint8_t> mockRom(0x200, 0);
+        const char* sig = "SRAM_F_V102";
+        std::memcpy(mockRom.data() + 0x100, sig, std::strlen(sig));
+        uint32_t off = 0;
+        std::string matched;
+        const gba::SaveType st = gba::detect_save_type(mockRom.data(), mockRom.size(), &off, &matched);
+        CHECK(st == gba::SaveType::SRAM);
+        CHECK(off == 0x100);
+        CHECK(matched == "SRAM_F_V");
+        std::cout << "  -> SRAM_F_V102 Detection: PASSED\n\n";
+    }
+
+    std::cout << "[TEST] GbaAudio Direct Sound DAC Hold & Click-Free RAB Crossfade...\n";
+    {
+        // Verify GbaAudio holds last latched Direct Sound sample on brief FIFO starve
+        gba::GbaAudio aud;
+        aud.reset();
+        aud.write_io8(0x084, 0x80); // master enable
+        aud.write_io8(0x082, 0x04); // Direct A full volume
+        aud.write_io8(0x083, 0x03); // Direct A L+R, timer 0
+        // Push 1 word = 4 bytes of +64 (0x40404040)
+        aud.write_io32(0x0A0, 0x40404040u);
+        for (int i = 0; i < 4; ++i) aud.timer_overflow(0);
+        // 5th overflow with empty FIFO must hold +64, NOT snap to 0!
+        // At default SOUNDBIAS=0x0200 (res=0, 512 cyc/sample), samples_per_event() == 2 -> slot 1.
+        aud.timer_overflow(0);
+        const auto fifoState = aud.debug_fifo_state(0);
+        CHECK(fifoState.samples[1] == 64);
+
+        // Verify RAB crossfades smoothly across stall concealment entry/exit and preroll trim
+        rab_config cfg{};
+        rab_config_defaults(&cfg);
+        cfg.channels = 1;
+        cfg.source_rate = 65536.0;
+        cfg.host_rate = 48000.0;
+        cfg.target_ms = 75.0;
+        cfg.ring_ms = 400.0;
+        cfg.preroll_ms = 120.0;
+        cfg.trim_after_ms = 50.0; // trigger one-shot trim quickly
+        rab_bridge br{};
+        CHECK(rab_init(&br, &cfg) == 0);
+        // Feed a steady 440 Hz sine wave (amplitude 16000) to prime past preroll_ms
+        std::vector<int16_t> inBuf(10000);
+        for (size_t i = 0; i < inBuf.size(); ++i) {
+            inBuf[i] = static_cast<int16_t>(16000.0 * std::sin(2.0 * 3.1415926535 * 440.0 * i / 65536.0));
+        }
+        rab_push(&br, inBuf.data(), static_cast<int>(inBuf.size()));
+        std::vector<int16_t> outBuf(4096, 0);
+        rab_pull(&br, outBuf.data(), 2048);
+        // Trigger trim on next pull (elapsed >= 50ms) and ensure no huge single-sample step jump!
+        rab_pull(&br, outBuf.data() + 2048, 2048);
+        int maxStep = 0;
+        for (size_t i = 2048; i < 4096; ++i) {
+            maxStep = std::max(maxStep, std::abs(static_cast<int>(outBuf[i]) - static_cast<int>(outBuf[i - 1])));
+        }
+        // A 440Hz sine at 48kHz has max slope ~920/sample; an un-crossfaded gain=0 slam jumps ~16000!
+        CHECK(maxStep < 2500);
+        rab_stats stats{};
+        rab_get_stats(&br, &stats);
+        CHECK(stats.overflow_drops == 0);
+        CHECK(stats.trim_events >= 1);
+        rab_free(&br);
+        std::cout << "  -> GbaAudio DAC Hold & RAB Crossfade (maxStep=" << maxStep << "): PASSED\n\n";
     }
 
     std::cout << "ALL GRAPHICS & PRESENTATION TESTS PASSED (100% SUCCESS)\n";

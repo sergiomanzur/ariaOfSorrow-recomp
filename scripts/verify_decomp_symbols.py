@@ -18,6 +18,7 @@ HEADER = REPO_ROOT / "symbols" / "cvaos_symbols.hpp"
 IMPORTED_FUNCS = REPO_ROOT / "symbols" / "imported_symbols.tsv"
 IMPORTED_DATA = REPO_ROOT / "symbols" / "imported_data_symbols.tsv"
 OVERLAY_TOML = REPO_ROOT / "symbols" / "A2CE_symbols.toml"
+GAME_TOML = REPO_ROOT / "game.toml"
 EWRAM_H = REPO_ROOT / "third_party" / "cvaos" / "include" / "structs" / "ewram.h"
 LINKER_LD = REPO_ROOT / "third_party" / "cvaos" / "linker.ld"
 ASM_DATA_DIR = REPO_ROOT / "third_party" / "cvaos" / "asm" / "data"
@@ -128,6 +129,7 @@ def main() -> int:
         "Functions::ROOM_ENTITY_SPAWN_VISIBLE_X": "RoomEntity_SpawnVisibleByX",
         "Functions::ROOM_ENTITY_SPAWN_VISIBLE_Y": "RoomEntity_SpawnVisibleByY",
         "Functions::ROOM_ENTITY_SPAWN_ON_SCROLL": "RoomEntity_SpawnOnScroll",
+        "Functions::ROOM_LOAD": "Room_Load",
         "Functions::ROOM_TRANSITION_BEGIN": "RoomTransition_Begin",
         "Functions::ROOM_TRANSITION_UPDATE": "RoomTransition_Update",
         "Functions::ROOM_FADE_TRANSITION_UPDATE": "RoomFadeTransition_Update",
@@ -244,7 +246,10 @@ def main() -> int:
         "Ewram::OBJ_TILE_SLOTS": "objTileSlots",
         "Ewram::OBJ_TILE_SLOT_CNT": "objTileSlotCount",
         "Ewram::PLAYER_STATE": "playerState",
+        "Ewram::ACTIVE_BLUE_SOULS": "activeBlueSoulEntities",
         "Ewram::ACTIVE_YELLOW_SOUL": "activeYellowSoulEntity",
+        "Ewram::CAMERA_ANCHOR_X": "cameraAnchorX",
+        "Ewram::CAMERA_ANCHOR_Y": "cameraAnchorY",
         "Ewram::CURRENT_ATK": "currentATK",
         "Ewram::CURRENT_DEF": "currentDEF",
         "Ewram::EQUIP_ATK_BONUS": "equipmentAttackBonus",
@@ -362,6 +367,40 @@ def main() -> int:
         errors.append(
             f"RNG_GUARANTEED_SOUL_SEED=0x{seed:08X} failed: next=0x{next_rng:08X}, >>2={next_rng >> 2}"
         )
+
+    # 6. Verify game.toml [[code_copy]] SRAM IWRAM regions against cvaos-decomp
+    # Prevents regression of Issue #3 where readSramFast_Work and verifySramFast_Work
+    # were swapped in game.toml (0x03002140 vs 0x030021E0).
+    if GAME_TOML.exists():
+        toml_text = GAME_TOML.read_text(encoding="utf-8")
+        code_copies: dict[str, tuple[int, int]] = {}
+        blocks = toml_text.split("[[code_copy]]")[1:]
+        for blk in blocks:
+            blk = blk.split("\n[", 1)[0]
+            m_name = re.search(r'name\s*=\s*"([^"]+)"', blk)
+            m_rt = re.search(r"runtime_start\s*=\s*0x([0-9A-Fa-f]+)", blk)
+            m_src = re.search(r"source_start\s*=\s*0x([0-9A-Fa-f]+)", blk)
+            if m_name and m_rt and m_src:
+                code_copies[m_name.group(1)] = (int(m_rt.group(1), 16), int(m_src.group(1), 16))
+        expected_copies = [
+            ("verifySramFast_Work", "verifySramFast_Work", "VerifySramFast_Core"),
+            ("readSramFast_Work", "readSramFast_Work", "ReadSramFast_Core"),
+        ]
+        for cc_name, data_sym, func_sym in expected_copies:
+            if cc_name not in code_copies:
+                errors.append(f"Missing [[code_copy]] '{cc_name}' in game.toml")
+            else:
+                rt, src = code_copies[cc_name]
+                exp_rt = data_tsv.get(data_sym)
+                exp_src = funcs.get(func_sym)
+                if exp_rt is not None and rt != exp_rt:
+                    errors.append(
+                        f"game.toml [[code_copy]] {cc_name} runtime_start=0x{rt:08X} != elf({data_sym})=0x{exp_rt:08X}"
+                    )
+                if exp_src is not None and src != exp_src:
+                    errors.append(
+                        f"game.toml [[code_copy]] {cc_name} source_start=0x{src:08X} != elf({func_sym})=0x{exp_src:08X}"
+                    )
 
     if errors:
         print(f"[FAIL] {len(errors)} symbol verification error(s):", file=sys.stderr)

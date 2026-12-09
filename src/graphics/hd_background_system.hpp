@@ -22,7 +22,10 @@ public:
 
     void CompositeToFramebuffer(uint8_t* rgb, int width, int height,
                                 const uint8_t* ewram, size_t ewramSize,
-                                uint64_t frameCount);
+                                uint64_t frameCount,
+                                bool pillarboxLeft = false,
+                                bool pillarboxRight = false,
+                                const uint8_t* backdropRgb = nullptr);
 
     bool IsLoaded() const { return m_isLoaded; }
 

@@ -134,9 +134,18 @@ public:
     // 1. Quick Soul / Weapon Loadout Presets ("Dawn of Sorrow" Fix)
     // =========================================================================
     void CycleLoadout(uint8_t* ewram, size_t ewramSize, int direction = 1);
+    bool SaveLoadoutSlot(uint8_t* ewram, size_t ewramSize, int slotIndex);
+    bool EquipLoadoutSlot(uint8_t* ewram, size_t ewramSize, int slotIndex);
+    void RequestCycleLoadout(int direction = 1);
+    void RequestSaveLoadout(int slotIndex);
+    void RequestEquipLoadout(int slotIndex);
+    void ApplyPendingLoadoutActions(uint8_t* ewram, size_t ewramSize);
+    void SetLoadoutsPath(const std::filesystem::path& path);
+    bool LoadLoadouts();
+    bool SaveLoadouts() const;
     void RefreshEquipmentStats(uint8_t* ewram, size_t ewramSize) const;
     int GetActiveLoadoutIndex() const { return m_activeLoadoutIndex; }
-    const LoadoutPreset& GetLoadout(int index) const { return m_loadouts[index % 3]; }
+    const LoadoutPreset& GetLoadout(int index) const { return m_loadouts[(index % 3 + 3) % 3]; }
     std::string GetActiveLoadoutNotification() const;
     bool HasRecentLoadoutChange() const { return m_notificationFramesRemaining > 0; }
 
@@ -167,6 +176,9 @@ public:
     // 4. Fast Room Door Transitions
     // =========================================================================
     void ProcessDoorTransitions(uint8_t* ewram, size_t ewramSize, uint16_t* displayBldY = nullptr);
+    bool PrepareFastRoomLoad(uint8_t* ewram, size_t ewramSize,
+                             uint32_t roomDefAddr,
+                             uint16_t& ioCameraX, uint16_t& ioCameraY) const;
 
     // =========================================================================
     // 5. Fast Text, Intro Skip & Seen Cutscene Skip
@@ -217,6 +229,10 @@ private:
     int m_activeLoadoutIndex = 0;
     int m_notificationFramesRemaining = 0;
     std::string m_lastNotification;
+    std::filesystem::path m_loadoutsPath;
+    std::atomic<int> m_pendingCycleDir{0};
+    std::atomic<int> m_pendingSaveSlot{-1};
+    std::atomic<int> m_pendingEquipSlot{-1};
 
     // ROM data view (not owned) and enemy table cache
     const uint8_t* m_romData = nullptr;

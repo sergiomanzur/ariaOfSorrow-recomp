@@ -1,5 +1,5 @@
 diff --git a/src/runtime/host_window.cpp b/src/runtime/host_window.cpp
-index 959d60c..499e246 100644
+index 959d60c..4f609a8 100644
 --- a/src/runtime/host_window.cpp
 +++ b/src/runtime/host_window.cpp
 @@ -329,6 +329,19 @@ struct Backend {
@@ -219,6 +219,19 @@ index 959d60c..499e246 100644
      std::memcpy(b->bind_sc, kDefaultBinds, sizeof(kDefaultBinds));
      for (int h = 0; h < HK_COUNT; ++h)
          b->hotkeys[h] = parse_hotkey(kHotkeyDefaults[h]);
+@@ -1320,9 +1479,9 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
+             cfg.channels    = 1;
+             cfg.source_rate = 65536.0;                 // engine's standardized GBA mixer rate
+             cfg.host_rate   = static_cast<double>(got.freq);
+-            cfg.target_ms   = 60.0;                     // steady cushion (matches NES)
+-            cfg.preroll_ms  = 250.0;                    // boot pre-roll: hide the cold-start
+-                                                        // recomp warm-up hitch (drains to target)
++            cfg.target_ms   = 75.0;                     // steady cushion (headroom for 21ms SDL blocks & menu/room loads)
++            cfg.ring_ms     = 400.0;                    // ample ring capacity so startup/pause bursts never overflow
++            cfg.preroll_ms  = 120.0;                    // boot pre-roll: hide cold-start hitch cleanly without overflowing ring
+             if (rab_init(&b->bridge, &cfg) == 0) b->bridge_ready = true;
+             SDL_PauseAudioDevice(b->audio_dev, 0);      // start the callback
+         }
 @@ -1334,6 +1493,7 @@ bool HostWindow::open(int scale, int base_w, int base_h, const char* title,
  
      impl_ = b;

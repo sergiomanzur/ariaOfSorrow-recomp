@@ -83,20 +83,27 @@ bool HdBackgroundSystem::LoadBackgroundAssets(const std::string& basePath) {
 
 void HdBackgroundSystem::CompositeToFramebuffer(uint8_t* rgb, int width, int height,
                                                 const uint8_t* ewram, size_t ewramSize,
-                                                uint64_t /*frameCount*/) {
+                                                uint64_t /*frameCount*/,
+                                                bool pillarboxLeft,
+                                                bool pillarboxRight,
+                                                const uint8_t* backdropRgb) {
     if (!m_isLoaded || !rgb || width <= 0 || height <= 0 || m_bgRgb.empty()) {
         return;
     }
 
-    // Safety check: ensure player is in active gameplay (not menus, title screen,
-    // map screen, pause menu, shop, or transitions). Verified against ewram.h.
+    // Safety check: strictly require active in-game play (never title screen,
+    // menus, map screen, pause menu, shop, death, or room transitions).
     using namespace aria::symbols::cvaos_us;
     if (!ewram || ewramSize < Ewram::BG1_INFO + 12) {
         return;
     }
 
+    if (ewram[Ewram::GAME_MODE] != static_cast<uint8_t>(TopGameMode::InGame)) {
+        return;
+    }
+
     const uint8_t subMode = ewram[Ewram::SUB_MODE];
-    if (subMode != 0 && subMode != static_cast<uint8_t>(InGameSubMode::Playing)) {
+    if (subMode != static_cast<uint8_t>(InGameSubMode::Playing)) {
         return;
     }
 
@@ -116,44 +123,72 @@ void HdBackgroundSystem::CompositeToFramebuffer(uint8_t* rgb, int width, int hei
     int scrollX = static_cast<int>(camX * 0.12f);
     int scrollY = static_cast<int>(camY * 0.06f);
 
-    bool is16x9 = (width > 240);
-    int marginW = is16x9 ? (width - 240) / 2 : 0;
+    const bool isWide = (width > 240);
+    const int marginW = isWide ? (width - 240) / 2 : 0;
+
+    // Only apply sky-backdrop blending when the room actually uses a luminous
+    // outdoor blue/indigo GBA backdrop palette entry (PAL[0]), never on black
+    // indoor rooms or solid stone ceilings/walls.
+    bool allowSkyBlend = false;
+    uint8_t skyR = 0, skyG = 0, skyB = 0;
+    if (backdropRgb) {
+        skyR = backdropRgb[0];
+        skyG = backdropRgb[1];
+        skyB = backdropRgb[2];
+        const bool isOutdoorBlueSky =
+            (skyB >= 80 && skyB > skyR + 12 && skyB >= skyG && skyR <= 140 && skyG <= 150);
+        allowSkyBlend = isOutdoorBlueSky;
+    }
+
+    if (!pillarboxLeft && !pillarboxRight && !allowSkyBlend) {
+        return;
+    }
 
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            int pxIndex = (y * width + x) * 3;
-            uint8_t r = rgb[pxIndex + 0];
-            uint8_t g = rgb[pxIndex + 1];
-            uint8_t b = rgb[pxIndex + 2];
+            const int pxIndex = (y * width + x) * 3;
+            const uint8_t r = rgb[pxIndex + 0];
+            const uint8_t g = rgb[pxIndex + 1];
+            const uint8_t b = rgb[pxIndex + 2];
 
-            // 1. Widescreen side margins: fill with authentic HD background
-            bool inMargin = (marginW > 0 && (x < marginW || x >= width - marginW));
+            // 1. Pillarbox side bars ONLY: never overwrite active Adaptive Widescreen columns.
+            const bool inPillarbox =
+                (marginW > 0) &&
+                ((pillarboxLeft && x < marginW) ||
+                 (pillarboxRight && x >= width - marginW));
 
-            // 2. Open sky backdrop (exact GBA backdrop palette and atmospheric sky gradient):
-            bool isSkyBackdrop = (y < 42) && ((r == 99 && g == 107 && b == 132) ||
-                                             (r >= 95 && r <= 130 && g >= 100 && g <= 135 && b >= 125 && b <= 175));
+            // 2. Validated outdoor sky backdrop pixels only (exact PAL[0] match,
+            // never inside the top-left HUD bar or foreground geometry).
+            const int nativeX = x - marginW;
+            const bool inHudArea = (y < 24 && nativeX >= 0 && nativeX < 136);
+            const bool isSkyBackdrop =
+                allowSkyBlend && !inPillarbox && !inHudArea && (y < 96) &&
+                (std::abs(static_cast<int>(r) - static_cast<int>(skyR)) <= 2) &&
+                (std::abs(static_cast<int>(g) - static_cast<int>(skyG)) <= 2) &&
+                (std::abs(static_cast<int>(b) - static_cast<int>(skyB)) <= 2);
 
-            if (inMargin || isSkyBackdrop) {
+            if (inPillarbox || isSkyBackdrop) {
                 int srcX = ((x * m_bgWidth) / width + scrollX) % m_bgWidth;
                 if (srcX < 0) srcX += m_bgWidth;
 
                 int srcY = ((y * m_bgHeight) / height + scrollY) % m_bgHeight;
                 if (srcY < 0) srcY += m_bgHeight;
 
-                int bgIndex = (srcY * m_bgWidth + srcX) * 3;
-                uint8_t bgR = m_bgRgb[bgIndex + 0];
-                uint8_t bgG = m_bgRgb[bgIndex + 1];
-                uint8_t bgB = m_bgRgb[bgIndex + 2];
+                const int bgIndex = (srcY * m_bgWidth + srcX) * 3;
+                const uint8_t bgR = m_bgRgb[bgIndex + 0];
+                const uint8_t bgG = m_bgRgb[bgIndex + 1];
+                const uint8_t bgB = m_bgRgb[bgIndex + 2];
 
-                if (inMargin) {
-                    rgb[pxIndex + 0] = bgR;
-                    rgb[pxIndex + 1] = bgG;
-                    rgb[pxIndex + 2] = bgB;
+                if (inPillarbox) {
+                    // Subtle darkened gothic framing inside black pillarbox bars only
+                    rgb[pxIndex + 0] = static_cast<uint8_t>((bgR * 45) / 100);
+                    rgb[pxIndex + 1] = static_cast<uint8_t>((bgG * 45) / 100);
+                    rgb[pxIndex + 2] = static_cast<uint8_t>((bgB * 45) / 100);
                 } else {
-                    // Smooth celestial blend of authentic upscaled sky and moon
-                    rgb[pxIndex + 0] = static_cast<uint8_t>((bgR * 92 + r * 8) / 100);
-                    rgb[pxIndex + 1] = static_cast<uint8_t>((bgG * 92 + g * 8) / 100);
-                    rgb[pxIndex + 2] = static_cast<uint8_t>((bgB * 92 + b * 8) / 100);
+                    // Subtle atmospheric celestial blend over outdoor sky backdrop
+                    rgb[pxIndex + 0] = static_cast<uint8_t>((bgR * 65 + r * 35) / 100);
+                    rgb[pxIndex + 1] = static_cast<uint8_t>((bgG * 65 + g * 35) / 100);
+                    rgb[pxIndex + 2] = static_cast<uint8_t>((bgB * 65 + b * 35) / 100);
                 }
             }
         }

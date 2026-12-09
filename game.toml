@@ -485,20 +485,20 @@ note = "Primary interrupt dispatcher in IWRAM"
 [[extra_func]]
 addr = 0x03002140
 mode = "thumb"
-name = "readSramFast_iwram"
-note = "ReadSramFast in IWRAM"
-
-[[extra_func]]
-addr = 0x03002164
-mode = "thumb"
-name = "readSramFast_loop_iwram"
-note = "ReadSramFast loop in IWRAM"
+name = "verifySramFast_iwram"
+note = "VerifySramFast_Core copied to verifySramFast_Work (0x03002140, 0xA0 bytes)"
 
 [[extra_func]]
 addr = 0x030021E0
 mode = "thumb"
-name = "verifySramFast_iwram"
-note = "VerifySramFast in IWRAM"
+name = "readSramFast_iwram"
+note = "ReadSramFast_Core copied to readSramFast_Work (0x030021E0, 0x80 bytes)"
+
+[[extra_func]]
+addr = 0x03002204
+mode = "thumb"
+name = "readSramFast_loop_iwram"
+note = "ReadSramFast_Core loop in IWRAM (0x030021E0 + 0x24)"
 
 [[extra_func]]
 addr = 0x030028D8
@@ -2147,17 +2147,17 @@ note          = "Primary interrupt dispatcher copied to IWRAM (gIntrMainBuffer)"
 
 [[code_copy]]
 runtime_start = 0x03002140
-source_start  = 0x080D8164
-size          = 0x00000040
-name          = "readSramFast_Work"
-note          = "ReadSramFast transferred to IWRAM"
+source_start  = 0x080D81E4
+size          = 0x0000004C
+name          = "verifySramFast_Work"
+note          = "VerifySramFast_Core transferred to IWRAM (verifySramFast_Work[80] at 0x03002140)"
 
 [[code_copy]]
 runtime_start = 0x030021E0
-source_start  = 0x080D81E4
-size          = 0x00000050
-name          = "verifySramFast_Work"
-note          = "VerifySramFast transferred to IWRAM"
+source_start  = 0x080D8164
+size          = 0x00000040
+name          = "readSramFast_Work"
+note          = "ReadSramFast_Core transferred to IWRAM (readSramFast_Work[64] at 0x030021E0)"
 
 [[code_copy]]
 runtime_start = 0x030028D8

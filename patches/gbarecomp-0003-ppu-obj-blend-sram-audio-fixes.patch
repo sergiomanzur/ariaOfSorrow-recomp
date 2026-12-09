@@ -1,0 +1,376 @@
+diff --git a/src/gba/gba_audio.cpp b/src/gba/gba_audio.cpp
+index 333b3ed..b171df7 100644
+--- a/src/gba/gba_audio.cpp
++++ b/src/gba/gba_audio.cpp
+@@ -120,6 +120,7 @@ void GbaAudio::deserialize(gbarecomp::debug::SnapshotReader& r) {
+     ring_tail_         = static_cast<std::size_t>(r.u64());
+     samples_generated_ = r.u64();
+     r.bytes(current_samples_, sizeof(current_samples_));
++    std::fill(std::begin(current_caps_), std::end(current_caps_), CapSample{});
+     sample_index_      = r.u32();
+ }
+ 
+@@ -162,6 +163,7 @@ void GbaAudio::reset() {
+     sample_index_ = 0;
+     std::fill(std::begin(current_samples_), std::end(current_samples_),
+               int16_t{0});
++    std::fill(std::begin(current_caps_), std::end(current_caps_), CapSample{});
+     trace_write_ = 0;
+     trace_count_ = 0;
+     std::fill(ring_.begin(), ring_.end(), int16_t{0});
+@@ -336,12 +338,14 @@ void GbaAudio::write_io8(uint32_t off, uint8_t v) {
+         // SOUND A/B DMA controls. We only model the DMG ratio for
+         // now (bits 0..1 of low byte).
+         case 0x082: {
++            sample_until_current_time();
+             dmg_volume_ratio_ = static_cast<uint8_t>(v & 0x3);
+             direct_a_full_volume_ = (v & 0x04) != 0;
+             direct_b_full_volume_ = (v & 0x08) != 0;
+             break;
+         }
+         case 0x083: {
++            sample_until_current_time();
+             direct_a_right_ = (v & 0x01) != 0;
+             direct_a_left_  = (v & 0x02) != 0;
+             direct_a_timer1_ = (v & 0x04) != 0;
+@@ -536,8 +540,13 @@ void GbaAudio::fifo_timer_step(DirectFifo& fifo, int fifo_id) {
+         --fifo.count;
+         fifo.bytes_remaining = 4;
+     }
+-    int8_t sample = static_cast<int8_t>(fifo.shift_word & 0xFFu);
+     uint32_t slots = samples_per_event();
++    // Hold the last latched DAC output on brief FIFO starvation rather than
++    // snapping abruptly to 0 (matches GBA Direct Sound DAC latch hardware and
++    // eliminates click/pop transients when DMA reloads across frame boundaries).
++    int8_t sample = (fifo.bytes_remaining != 0)
++        ? static_cast<int8_t>(fifo.shift_word & 0xFFu)
++        : fifo.samples[slots - 1u];
+     uint32_t until_cycles = cycles_until_next_sample_event();
+     uint32_t until = ((until_cycles - 1u) + cycles_per_sample_) /
+         cycles_per_sample_;
+@@ -632,7 +641,16 @@ void GbaAudio::sample_until_current_time() {
+     uint32_t elapsed = cycle_accumulator_ / cycles_per_sample_;
+     if (elapsed > slots) elapsed = slots;
+     while (sample_index_ < elapsed) {
+-        current_samples_[sample_index_] = mix_one_sample(sample_index_);
++        ChannelTap tap;
++        int16_t s = mix_one_sample(sample_index_, /*include_direct=*/true, &tap);
++        current_samples_[sample_index_] = s;
++        current_caps_[sample_index_].mixed = s;
++        current_caps_[sample_index_].ch[0] = tap.ch[0];
++        current_caps_[sample_index_].ch[1] = tap.ch[1];
++        current_caps_[sample_index_].ch[2] = tap.ch[2];
++        current_caps_[sample_index_].ch[3] = tap.ch[3];
++        current_caps_[sample_index_].direct_a = tap.direct_a;
++        current_caps_[sample_index_].direct_b = tap.direct_b;
+         ++sample_index_;
+     }
+ }
+@@ -946,7 +964,6 @@ void GbaAudio::configure_shadow(const std::vector<Mp2kSig>& sigs,
+ 
+ void GbaAudio::run_sample_event() {
+     uint32_t samples = samples_per_event();
+-    CapSample caps[kMaxSamplesPerEvent] = {};
+     while (sample_index_ < samples) {
+         uint32_t slot = sample_index_;
+         bool substitute = false;
+@@ -985,19 +1002,19 @@ void GbaAudio::run_sample_event() {
+             s = static_cast<int16_t>(o);
+         }
+         current_samples_[slot] = s;
+-        caps[slot].mixed = s;
+-        caps[slot].ch[0] = tap.ch[0];
+-        caps[slot].ch[1] = tap.ch[1];
+-        caps[slot].ch[2] = tap.ch[2];
+-        caps[slot].ch[3] = tap.ch[3];
+-        caps[slot].direct_a = tap.direct_a;
+-        caps[slot].direct_b = tap.direct_b;
++        current_caps_[slot].mixed = s;
++        current_caps_[slot].ch[0] = tap.ch[0];
++        current_caps_[slot].ch[1] = tap.ch[1];
++        current_caps_[slot].ch[2] = tap.ch[2];
++        current_caps_[slot].ch[3] = tap.ch[3];
++        current_caps_[slot].direct_a = tap.direct_a;
++        current_caps_[slot].direct_b = tap.direct_b;
+         ++sample_index_;
+     }
+     for (uint32_t i = 0; i < samples; ++i) {
+         // cap_push first (keyed by samples_generated_ pre-increment), then
+         // ring_push which bumps samples_generated_ — keeps the two aligned.
+-        cap_push(caps[i]);
++        cap_push(current_caps_[i]);
+         ring_push(current_samples_[i]);
+     }
+     sample_index_ = 0;
+diff --git a/src/gba/gba_audio.h b/src/gba/gba_audio.h
+index cb02b06..dd134d4 100644
+--- a/src/gba/gba_audio.h
++++ b/src/gba/gba_audio.h
+@@ -299,6 +299,7 @@ private:
+     std::vector<CapSample> cap_ring_;
+     void cap_push(const CapSample& s);
+     int16_t current_samples_[kMaxSamplesPerEvent] = {};
++    CapSample current_caps_[kMaxSamplesPerEvent] = {};
+     uint32_t sample_index_ = 0;
+     std::vector<FifoTrace> trace_;
+     uint32_t trace_write_ = 0;
+diff --git a/src/gba/gba_ppu.cpp b/src/gba/gba_ppu.cpp
+index 1651f8d..fc989d7 100644
+--- a/src/gba/gba_ppu.cpp
++++ b/src/gba/gba_ppu.cpp
+@@ -736,6 +736,7 @@ void render_scanline_internal(uint8_t* rgb,
+         uint8_t layer = 5;
+         bool target1 = false;
+         bool target2 = false;
++        bool semi_transparent = false;
+         bool valid = false;
+     };
+ 
+@@ -825,7 +826,8 @@ void render_scanline_internal(uint8_t* rgb,
+                       int key,
+                       uint8_t layer,
+                       bool target1,
+-                      bool target2) {
++                      bool target2,
++                      bool semi_transparent = false) {
+         PixelCandidate cand;
+         cand.color = color;
+         to_rgb888(color, cand.rgb);
+@@ -833,6 +835,7 @@ void render_scanline_internal(uint8_t* rgb,
+         cand.layer = layer;
+         cand.target1 = target1;
+         cand.target2 = target2;
++        cand.semi_transparent = semi_transparent;
+         cand.valid = true;
+         if (key < top[x].key) {
+             second[x] = top[x];
+@@ -1213,9 +1216,10 @@ void render_scanline_internal(uint8_t* rgb,
+                 }
+                 const uint16_t color = load_u16_le(&obj_pal[pal_index * 2]);
+                 uint32_t ux = static_cast<uint32_t>(screen_x);
+-                bool t1 = blend_enabled(ux) &&
+-                    obj_mode == 1;
+-                submit(ux, color, key, 4, t1, obj_target2);
++                const bool blend_on = blend_enabled(ux);
++                const bool t1 = blend_on && ((first_targets & (1u << 4)) != 0);
++                const bool semi = blend_on && (obj_mode == 1);
++                submit(ux, color, key, 4, t1, obj_target2, semi);
+             };
+             if (rot_scale) {
+                 int bw = disable_or_double ? sw * 2 : sw;
+@@ -1283,8 +1287,8 @@ void render_scanline_internal(uint8_t* rgb,
+         // EVA=0/EVB=16 is a valid blend (1st target fully fades into the 2nd) —
+         // the Oak-intro character fade endpoint that previously snapped back to
+         // opaque, leaving body/feet (BG2 + semi-transparent OBJ) out of sync.
+-        if ((effect == 1 || top[x].layer == 4) &&
+-            top[x].target1 && second[x].valid && second[x].target2 &&
++        if ((top[x].semi_transparent || (effect == 1u && top[x].target1)) &&
++            second[x].valid && second[x].target2 &&
+             !(top[x].layer == 4 && second[x].layer == 4)) {
+             const uint16_t blended = blend_alpha_gba555(
+                 top[x].color, second[x].color,
+@@ -1337,6 +1341,7 @@ void render_scanline_wide(uint8_t* rgb, uint32_t y, uint16_t dispcnt,
+         uint8_t layer = 5;
+         bool target1 = false;
+         bool target2 = false;
++        bool semi_transparent = false;
+         bool valid = false;
+     };
+ 
+@@ -1446,7 +1451,8 @@ void render_scanline_wide(uint8_t* rgb, uint32_t y, uint16_t dispcnt,
+         top[x].valid = true;
+     }
+     auto submit = [&](uint32_t x, uint16_t color, int key, uint8_t layer,
+-                      bool target1, bool target2) {
++                      bool target1, bool target2,
++                      bool semi_transparent = false) {
+         PixelCandidate cand;
+         cand.color = color;
+         to_rgb888(color, cand.rgb);
+@@ -1454,6 +1460,7 @@ void render_scanline_wide(uint8_t* rgb, uint32_t y, uint16_t dispcnt,
+         cand.layer = layer;
+         cand.target1 = target1;
+         cand.target2 = target2;
++        cand.semi_transparent = semi_transparent;
+         cand.valid = true;
+         if (key < top[x].key) { second[x] = top[x]; top[x] = cand; }
+         else if (key < second[x].key) { second[x] = cand; }
+@@ -1880,8 +1887,10 @@ void render_scanline_wide(uint8_t* rgb, uint32_t y, uint16_t dispcnt,
+                 }
+                 const uint16_t color = load_u16_le(&obj_pal[pal_index * 2]);
+                 uint32_t ux = static_cast<uint32_t>(screen_x);
+-                bool t1 = blend_enabled(ux) && obj_mode == 1;
+-                submit(ux, color, key, 4, t1, obj_target2);
++                const bool blend_on = blend_enabled(ux);
++                const bool t1 = blend_on && ((first_targets & (1u << 4)) != 0);
++                const bool semi = blend_on && (obj_mode == 1);
++                submit(ux, color, key, 4, t1, obj_target2, semi);
+             };
+             if (rot_scale) {
+                 int bw = disable_or_double ? sw * 2 : sw;
+@@ -1979,8 +1988,8 @@ void render_scanline_wide(uint8_t* rgb, uint32_t y, uint16_t dispcnt,
+         // EVA=0/EVB=16 is a valid blend (1st target fully fades into the 2nd) —
+         // the Oak-intro character fade endpoint that previously snapped back to
+         // opaque, leaving body/feet (BG2 + semi-transparent OBJ) out of sync.
+-        if ((effect == 1 || top[x].layer == 4) &&
+-            top[x].target1 && second[x].valid && second[x].target2 &&
++        if ((top[x].semi_transparent || (effect == 1u && top[x].target1)) &&
++            second[x].valid && second[x].target2 &&
+             !(top[x].layer == 4 && second[x].layer == 4)) {
+             const uint16_t blended = blend_alpha_gba555(
+                 top[x].color, second[x].color,
+diff --git a/src/gba/gba_rom_header.cpp b/src/gba/gba_rom_header.cpp
+index ce0f1d4..ef540b9 100644
+--- a/src/gba/gba_rom_header.cpp
++++ b/src/gba/gba_rom_header.cpp
+@@ -68,6 +68,7 @@ struct SaveSignature {
+ // match logic returns the first signature seen.
+ constexpr SaveSignature kSaveSignatures[] = {
+     { "EEPROM_V",   SaveType::EEPROM   },
++    { "SRAM_F_V",   SaveType::SRAM     },   // AGB fast SRAM library (e.g. SRAM_F_V102)
+     { "SRAM_V",     SaveType::SRAM     },
+     { "FLASH1M_V",  SaveType::Flash1M  },
+     { "FLASH512_V", SaveType::Flash512 },
+diff --git a/src/runtime/bios_hle.cpp b/src/runtime/bios_hle.cpp
+index d5631e4..9caea7f 100644
+--- a/src/runtime/bios_hle.cpp
++++ b/src/runtime/bios_hle.cpp
+@@ -38,6 +38,11 @@
+ // 0x03007FF8. This counter is the one signal that cannot be missed or raced.
+ extern "C" unsigned long long g_runtime_vblank_starts;
+ 
++// Optional opt-in QoL hook: when non-zero (e.g. during Fast Room Transitions),
++// BIOS HLE decompression/copy SWIs still execute byte-identically without
++// burning millions of artificial GBA stall cycles while the screen is black.
++extern "C" int g_bios_hle_fast_decomp = 0;
++
+ namespace gba {
+ namespace {
+ 
+@@ -492,13 +497,13 @@ int dispatch(uint32_t swi) {
+     }
+     case SWI_GET_BIOS_CHECKSUM:
+         setR(0, GBA_BIOS_CHECKSUM); setR(1, 1u); setR(3, SIZE_BIOS); break;
+-    case SWI_CPU_SET:          do_cpu_set(); cost = 10 + (R(2) & 0x1FFFFF) * 2; break;
+-    case SWI_CPU_FAST_SET:     do_cpu_fast_set(); cost = 10 + (R(2) & 0x1FFFFF) * 2; break;
++    case SWI_CPU_SET:          do_cpu_set(); cost = g_bios_hle_fast_decomp ? 20u : (10u + (R(2) & 0x1FFFFFu) * 2u); break;
++    case SWI_CPU_FAST_SET:     do_cpu_fast_set(); cost = g_bios_hle_fast_decomp ? 20u : (10u + (R(2) & 0x1FFFFFu) * 2u); break;
+     case SWI_BG_AFFINE_SET:    do_bg_affine_set(); cost = 10 + R(2) * 60; break;
+     case SWI_OBJ_AFFINE_SET:   do_obj_affine_set(); cost = 10 + R(2) * 40; break;
+     case SWI_BIT_UNPACK:       do_unBitPack(); break;
+-    case SWI_LZ77_UNCOMP_WRAM: cost = do_unLz77(1); break;
+-    case SWI_LZ77_UNCOMP_VRAM: cost = do_unLz77(2); break;
++    case SWI_LZ77_UNCOMP_WRAM: cost = do_unLz77(1); if (g_bios_hle_fast_decomp) cost = 20u; break;
++    case SWI_LZ77_UNCOMP_VRAM: cost = do_unLz77(2); if (g_bios_hle_fast_decomp) cost = 20u; break;
+     case SWI_HUFFMAN_UNCOMP:   do_unHuffman(); break;
+     case SWI_RL_UNCOMP_WRAM:   do_unRl(1); break;
+     case SWI_RL_UNCOMP_VRAM:   do_unRl(2); break;
+diff --git a/src/runtime/recomp_audio_drc.h b/src/runtime/recomp_audio_drc.h
+index 27e955f..c0f56ee 100644
+--- a/src/runtime/recomp_audio_drc.h
++++ b/src/runtime/recomp_audio_drc.h
+@@ -117,6 +117,12 @@ typedef struct rab_bridge {
+     double loop_pos;        /* fractional read cursor within the looped region */
+     uint64_t conceal_frames;/* host frames emitted in the current stall        */
+ 
++    /* click-free seam crossfade across trim / conceal entry / conceal exit / overflow */
++    float  xfade_from[2];   /* pre-seam sample held for smooth crossfade       */
++    int    xfade_rem;       /* remaining host frames in active seam crossfade  */
++    int    xfade_len;       /* total host frames in active seam crossfade      */
++    int    xfade_pending;   /* armed by rab_push on emergency ring overflow    */
++
+     rab_stats stats;
+ } rab_bridge;
+ 
+@@ -276,9 +282,10 @@ void rab_push(rab_bridge *b, const int16_t *in, int frames) {
+         double fill = (double)b->in_count - b->out_pos;
+         if (fill >= (double)(b->cap - 1)) {
+             /* Overflow emergency: producer outran consumer past the ring. Drop the
+-             * oldest source frame by nudging the read cursor forward. Rare under
+-             * DRC; the resampler's continuous history limits the audible seam. */
++             * oldest source frame by nudging the read cursor forward. Flag a short
++             * crossfade on the next pull so cursor slip never clicks. */
+             b->out_pos += 1.0;
++            b->xfade_pending = 1;
+             b->stats.overflow_drops++;
+         }
+         int64_t w = (int64_t)(b->in_count % (uint64_t)b->cap);
+@@ -374,10 +381,27 @@ static double rab__find_loop_len(const rab_bridge *b, int64_t end_i) {
+     return (double)bestL;
+ }
+ 
++static void rab__arm_xfade(rab_bridge *b) {
++    int len = (int)(b->cfg.host_rate * 0.004); /* ~4ms linear crossfade */
++    if (len < 16) len = 16;
++    if (len > 512) len = 512;
++    b->xfade_from[0] = b->last_out[0];
++    b->xfade_from[1] = b->last_out[1];
++    b->xfade_len = len;
++    b->xfade_rem = len;
++}
++
+ void rab_pull(rab_bridge *b, int16_t *out, int frames) {
+     int ch = b->cfg.channels;
+     rab__update_controller(b);
+ 
++    if (b->xfade_pending) {
++        b->xfade_pending = 0;
++        if (b->primed && b->gain > 0.01) {
++            rab__arm_xfade(b);
++        }
++    }
++
+     /* One-shot preroll-surplus trim: preroll_ms primes the ring well above
+      * target_ms on purpose (a boot cushion against the cold-start warm-up
+      * hitch), and the +/-max_correction servo alone would take tens of
+@@ -401,8 +425,12 @@ void rab_pull(rab_bridge *b, int16_t *out, int frames) {
+                 double drop_frames        = cur_fill_frames - target_fill_frames;
+                 if (drop_frames > 0.0) {
+                     b->out_pos += drop_frames;
+-                    b->gain = 0.0; /* mask the cursor jump; the existing fade ramp
+-                                     * conceals it exactly like the underrun path. */
++                    /* Smoothly crossfade from last_out across the cursor jump
++                     * instead of slamming gain=0.0 in a single sample (which
++                     * produced an audible click at trim_after_ms). */
++                    if (b->gain > 0.01) {
++                        rab__arm_xfade(b);
++                    }
+                     /* Anti-windup: err_lp/corr were converging toward the fill
+                      * that just vanished (likely still saturated near
+                      * +max_correction from fighting the surplus). Left alone,
+@@ -438,7 +466,10 @@ void rab_pull(rab_bridge *b, int16_t *out, int frames) {
+ 
+         if (have) {
+             /* live forward play; caught up to real audio, so leave conceal mode */
+-            b->concealing = 0;
++            if (b->concealing) {
++                rab__arm_xfade(b);
++                b->concealing = 0;
++            }
+             b->conceal_frames = 0;
+             double fr = b->out_pos - (double)i;
+             int phase = (int)(fr * b->cfg.phases);
+@@ -465,6 +496,7 @@ void rab_pull(rab_bridge *b, int16_t *out, int frames) {
+              * as a loud buzz. After stretch_limit_ms the fallback below fades
+              * smoothly to silence until live samples resume. */
+             if (!b->concealing) {
++                rab__arm_xfade(b);
+                 int64_t end_i = (int64_t)b->in_count - b->half - 1;
+                 if (end_i < (int64_t)b->half + 2) end_i = (int64_t)b->half + 2;
+                 b->loop_len   = rab__find_loop_len(b, end_i);
+@@ -497,6 +529,15 @@ void rab_pull(rab_bridge *b, int16_t *out, int frames) {
+                 b->stats.underrun_events++;
+         }
+ 
++        if (delivering && b->xfade_rem > 0) {
++            double alpha = (double)b->xfade_rem / (double)b->xfade_len;
++            s[0] = (float)(alpha * b->xfade_from[0] + (1.0 - alpha) * s[0]);
++            if (ch == 2) {
++                s[1] = (float)(alpha * b->xfade_from[1] + (1.0 - alpha) * s[1]);
++            }
++            b->xfade_rem--;
++        }
++
+         if (delivering) {
+             b->last_out[0] = s[0];
+             if (ch == 2) b->last_out[1] = s[1];

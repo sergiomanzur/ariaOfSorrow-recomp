@@ -1,5 +1,5 @@
 diff --git a/src/common/backends/imgui/runtime_ui_imgui.cpp b/src/common/backends/imgui/runtime_ui_imgui.cpp
-index 0a3df84..568ce09 100644
+index 0a3df84..6184b35 100644
 --- a/src/common/backends/imgui/runtime_ui_imgui.cpp
 +++ b/src/common/backends/imgui/runtime_ui_imgui.cpp
 @@ -7,11 +7,76 @@
@@ -137,7 +137,7 @@ index 0a3df84..568ce09 100644
      for (size_t index = 0; index < count; ++index) {
          const RecompRuntimeUiItem *item = recomp_runtime_ui_section_item(
              ui, ui->section_index, index);
-@@ -92,16 +185,30 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
+@@ -92,16 +185,42 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
          ImGui::PushID(static_cast<int>(index));
          if (!enabled) ImGui::BeginDisabled();
          const ImVec2 start = ImGui::GetCursorScreenPos();
@@ -152,6 +152,18 @@ index 0a3df84..568ce09 100644
              item->type == RECOMP_RUNTIME_UI_INT
                  ? step_button_w * 2.0f + step_gap + theme.spacing_sm
                  : 0.0f;
++        const bool editing_this = item->type == RECOMP_RUNTIME_UI_TEXT &&
++                                  ui->editing_text && selected;
++        const ImVec2 value_size = ImGui::CalcTextSize(value);
++        const char *label_str = item->label ? item->label : "";
++        const float label_wrap_w = editing_this
++            ? std::max(80.0f, avail_w - theme.spacing_md * 2.0f)
++            : std::max(80.0f, avail_w - theme.spacing_md * 2.0f -
++                                  value_size.x - step_controls_w -
++                                  theme.spacing_sm);
++        const ImVec2 label_size = ImGui::GetFont()->CalcTextSizeA(
++            label_font_px, FLT_MAX, label_wrap_w, label_str);
++        const float label_h = std::max(label_font_px, label_size.y);
 +        const bool has_desc = item->description && item->description[0];
 +        const float desc_wrap_w = std::max(
 +            120.0f, avail_w - theme.spacing_md * 2.0f - step_controls_w);
@@ -164,15 +176,15 @@ index 0a3df84..568ce09 100644
 +            ? (theme.row_height + theme.spacing_sm)
 +            : theme.row_height;
 +        const float needed_h = has_desc
-+            ? (pad_y * 2.0f + label_font_px + std::max(4.0f, pad_y * 0.45f) +
++            ? (pad_y * 2.0f + label_h + std::max(4.0f, pad_y * 0.45f) +
 +               desc_size.y)
-+            : (pad_y * 2.0f + label_font_px);
++            : (pad_y * 2.0f + label_h);
 +        const float row_h = std::max(min_row_h, needed_h);
 +
          // INT rows carry -/+ buttons and TEXT rows an edit field, both drawn on
          // top of the row selectable; without AllowOverlap the selectable would
          // swallow the clicks meant for them.
-@@ -109,16 +216,22 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
+@@ -109,16 +228,22 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
              (item->type == RECOMP_RUNTIME_UI_INT ||
               item->type == RECOMP_RUNTIME_UI_TEXT)
                  ? ImGuiSelectableFlags_AllowOverlap : 0;
@@ -198,7 +210,7 @@ index 0a3df84..568ce09 100644
          }
  
          ImDrawList *draw = ImGui::GetWindowDrawList();
-@@ -126,33 +239,47 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
+@@ -126,33 +251,51 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
          const ImVec2 next = ImGui::GetCursorScreenPos();
          const ImU32 label_color = u32(enabled ? theme.text : theme.text_muted,
                                        enabled ? 1.0f : 0.65f);
@@ -206,19 +218,21 @@ index 0a3df84..568ce09 100644
 -                            start.y + theme.spacing_sm),
 -                      label_color, item->label ? item->label : "");
          const bool stepped_value = item->type == RECOMP_RUNTIME_UI_INT;
-         const bool editing_this = item->type == RECOMP_RUNTIME_UI_TEXT &&
-                                   ui->editing_text && selected;
-+        const ImVec2 value_size = ImGui::CalcTextSize(value);
+-        const bool editing_this = item->type == RECOMP_RUNTIME_UI_TEXT &&
+-                                  ui->editing_text && selected;
 +        const float value_x =
 +            end.x - theme.spacing_md - value_size.x - step_controls_w;
 +        const float label_clip_max_x = editing_this
 +            ? (end.x - theme.spacing_md)
 +            : std::max(start.x + theme.spacing_md + 40.0f,
 +                       value_x - theme.spacing_sm);
++        const float draw_label_wrap_w = std::max(
++            40.0f, label_clip_max_x - (start.x + theme.spacing_md));
 +        draw->PushClipRect(
 +            ImVec2(start.x, start.y), ImVec2(label_clip_max_x, end.y), true);
-+        draw->AddText(ImVec2(start.x + theme.spacing_md, start.y + pad_y),
-+                      label_color, item->label ? item->label : "");
++        draw->AddText(ImGui::GetFont(), label_font_px,
++                      ImVec2(start.x + theme.spacing_md, start.y + pad_y),
++                      label_color, label_str, nullptr, draw_label_wrap_w);
 +        draw->PopClipRect();
 +
          if (!editing_this) {
@@ -238,7 +252,11 @@ index 0a3df84..568ce09 100644
 -                          u32(theme.text_muted), item->description);
 +        if (has_desc) {
 +            const float desc_y =
-+                start.y + pad_y + label_font_px + std::max(4.0f, pad_y * 0.45f);
++                start.y + pad_y + label_h + std::max(4.0f, pad_y * 0.45f);
++            const float draw_desc_wrap_w = std::max(
++                80.0f,
++                (end.x - theme.spacing_md - step_controls_w) -
++                    (start.x + theme.spacing_md));
 +            draw->PushClipRect(
 +                ImVec2(start.x, start.y),
 +                ImVec2(end.x - theme.spacing_md - step_controls_w, end.y),
@@ -246,7 +264,7 @@ index 0a3df84..568ce09 100644
 +            draw->AddText(ImGui::GetFont(), desc_font_px,
 +                          ImVec2(start.x + theme.spacing_md, desc_y),
 +                          u32(theme.text_muted), item->description, nullptr,
-+                          desc_wrap_w);
++                          draw_desc_wrap_w);
 +            draw->PopClipRect();
          }
          if (editing_this && enabled) {
@@ -259,7 +277,7 @@ index 0a3df84..568ce09 100644
                  : ImGui::GetFrameHeight();
              ImGui::SetCursorScreenPos(
                  ImVec2(end.x - theme.spacing_md - field_w,
-@@ -180,21 +307,25 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
+@@ -180,21 +323,25 @@ void draw_items(RecompRuntimeUi *ui, const LauncherTheme &theme,
          }
          if (stepped_value && enabled) {
              const float button_h = touch_friendly
@@ -288,7 +306,7 @@ index 0a3df84..568ce09 100644
                  recomp_runtime_ui_adjust_current(ui, 1, 1, 0);
              }
              ImGui::SetCursorScreenPos(next);
-@@ -214,11 +345,11 @@ void push_runtime_style(const LauncherTheme &theme, bool touch_friendly) {
+@@ -214,11 +361,11 @@ void push_runtime_style(const LauncherTheme &theme, bool touch_friendly) {
                          ImVec2(theme.spacing_sm, theme.spacing_sm));
      ImGui::PushStyleVar(
          ImGuiStyleVar_ScrollbarSize,
@@ -302,7 +320,7 @@ index 0a3df84..568ce09 100644
                         : ImGui::GetStyle().GrabMinSize);
      ImGui::PushStyleColor(ImGuiCol_WindowBg, col(theme.background, 0.98f));
      ImGui::PushStyleColor(ImGuiCol_ChildBg, col(theme.panel, 0.96f));
-@@ -241,7 +372,28 @@ void pop_runtime_style() {
+@@ -241,7 +388,28 @@ void pop_runtime_style() {
  } // namespace
  
  extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
@@ -332,7 +350,7 @@ index 0a3df84..568ce09 100644
  
      LauncherTheme theme = launcher_theme_by_name(ui->config.theme);
      ImGuiIO &io = ImGui::GetIO();
-@@ -256,7 +408,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
+@@ -256,7 +424,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
  
      const float short_axis = std::min(display.x, display.y);
      const float touch_row_height =
@@ -341,7 +359,7 @@ index 0a3df84..568ce09 100644
      const float metric_scale =
          touch_friendly ? touch_row_height / theme.row_height : 1.0f;
      if (touch_friendly) {
-@@ -268,7 +420,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
+@@ -268,7 +436,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
          theme.radius_lg *= metric_scale;
      }
      const float margin = touch_friendly
@@ -350,7 +368,7 @@ index 0a3df84..568ce09 100644
          : 24.0f;
      const float max_width = touch_friendly ? display.x : 780.0f;
      const float max_height = touch_friendly ? display.y : 680.0f;
-@@ -283,21 +435,26 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
+@@ -283,21 +451,26 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
                              ImGuiCond_Always, ImVec2(0.5f, 0.5f));
      ImGui::SetNextWindowSize(ImVec2(width, height), ImGuiCond_Always);
  
@@ -386,7 +404,7 @@ index 0a3df84..568ce09 100644
              ImGui::SetWindowFontScale(font_scale);
          }
          ImGui::PushStyleColor(ImGuiCol_Text, col(theme.accent2));
-@@ -306,52 +463,74 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
+@@ -306,52 +479,74 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
          if (ui->config.subtitle && ui->config.subtitle[0]) {
              ImGui::SameLine();
              const float subtitle_w = ImGui::CalcTextSize(ui->config.subtitle).x;
@@ -474,7 +492,7 @@ index 0a3df84..568ce09 100644
          } else {
              const char *accept = ui->config.accept_label
                                       ? ui->config.accept_label : "Select";
-@@ -371,7 +550,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
+@@ -371,7 +566,7 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
          ImGui::SameLine();
          const char *close_label = "Resume";
          const float close_w = touch_friendly
@@ -483,7 +501,7 @@ index 0a3df84..568ce09 100644
                                     theme.spacing_lg * 2.0f)
              : ImGui::CalcTextSize(close_label).x + theme.spacing_lg * 2.0f;
          ImGui::SetCursorPosX(ImGui::GetWindowWidth() -
-@@ -381,4 +560,10 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
+@@ -381,4 +576,10 @@ extern "C" void recomp_runtime_ui_render_imgui(RecompRuntimeUi *ui) {
      }
      ImGui::End();
      pop_runtime_style();

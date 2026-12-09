@@ -154,6 +154,7 @@ namespace cvaos_us {
         // struct PlayerState (ewram.h:1243-1314, base 0x13110)
         constexpr uint32_t PLAYER_STATE        = 0x13110;
         constexpr uint32_t PLAYER_ENTITY_PTR   = 0x13110; // EntityData* player (slot 0)
+        constexpr uint32_t ACTIVE_BLUE_SOULS   = 0x13144; // EntityData* activeBlueSoulEntities[8]
         constexpr uint32_t ACTIVE_YELLOW_SOUL  = 0x13164; // EntityData* activeYellowSoulEntity
         constexpr uint32_t CURRENT_ATK         = 0x131EE; // s16 currentATK
         constexpr uint32_t CURRENT_DEF         = 0x131F0; // s16 currentDEF
@@ -164,6 +165,8 @@ namespace cvaos_us {
         constexpr uint32_t EQUIP_DEF_BONUS     = 0x131FE; // s16 equipmentDefenseBonus
         constexpr uint32_t PREPARED_STATS      = 0x13200; // u16 preparedStats[4]
         constexpr uint32_t PREPARED_RESISTANCES= 0x13208; // u16 preparedResistances
+        constexpr uint32_t CAMERA_ANCHOR_X     = 0x13214; // s16 cameraAnchorX (ewram.h:1295)
+        constexpr uint32_t CAMERA_ANCHOR_Y     = 0x13216; // s16 cameraAnchorY (ewram.h:1296)
 
         // struct PlayerStatus (ewram.h:1319-1367, base 0x1325C)
         constexpr uint32_t PLAYER_STATUS       = 0x1325C;
@@ -544,6 +547,7 @@ namespace cvaos_us {
     // Soul state flag bits (src/player/player_core.c, src/engine/obj_palette.c)
     namespace SoulStateFlags {
         constexpr uint32_t INVINCIBLE_GUARD = 0x00002000u; // Player_ApplyContactDamage -> 0 damage
+        constexpr uint32_t BLUE_CLEAR_MASK  = 0x00003F00u; // BlueSoul_StopAll mask (blue_souls.c:225)
         constexpr uint32_t EXP_BONUS_1_2X   = 0x02000000u; // Enemy_DropRewards -> exp * 0x133 >> 8
         constexpr uint32_t YELLOW_KEEP_MASK = 0xF8003FFFu; // StopYellowSoul mask (blue_souls.c:2847)
     } // namespace SoulStateFlags
@@ -564,6 +568,7 @@ namespace cvaos_us {
         constexpr uint32_t ROOM_ENTITY_SPAWN_VISIBLE_X    = 0x0800F4F8u;
         constexpr uint32_t ROOM_ENTITY_SPAWN_VISIBLE_Y    = 0x0800F5BCu;
         constexpr uint32_t ROOM_ENTITY_SPAWN_ON_SCROLL    = 0x0800F750u;
+        constexpr uint32_t ROOM_LOAD                      = 0x0800F9ECu;
         constexpr uint32_t ROOM_TRANSITION_BEGIN          = 0x08010244u;
         constexpr uint32_t ROOM_TRANSITION_UPDATE         = 0x080104ECu;
         constexpr uint32_t ROOM_FADE_TRANSITION_UPDATE    = 0x080106DCu;

@@ -94,6 +94,7 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
     }
 
     bool changed = false;
+    ImGui::PushTextWrapPos(0.0f);
 
     if (ImGui::BeginTabBar("##AriaFeatureTabs")) {
         // =====================================================================
@@ -745,6 +746,25 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
             auto& qolSys = aria::gameplay::QolSystem::Get();
             const auto tel = qolSys.GetTelemetry();
 
+            ImGui::TextUnformatted("Quick Loadout Presets (E / [ ] / R3 / L+Select):");
+            if (ImGui::Checkbox("Enable Quick Loadout Presets", &cfg.gameplay.enableQuickLoadouts)) { changed = true; }
+            ImGui::BeginDisabled(!cfg.gameplay.enableQuickLoadouts);
+            const int activeIdx = qolSys.GetActiveLoadoutIndex();
+            ImGui::TextDisabled("Active Preset: %c", static_cast<char>('A' + activeIdx));
+            for (int s = 0; s < 3; ++s) {
+                const char letter = static_cast<char>('A' + s);
+                const auto& preset = qolSys.GetLoadout(s);
+                char saveLabel[32], equipLabel[32];
+                std::snprintf(saveLabel, sizeof(saveLabel), "Save %c", letter);
+                std::snprintf(equipLabel, sizeof(equipLabel), "Equip %c%s", letter, preset.initialized ? "" : " (Empty)");
+                if (ImGui::Button(saveLabel)) { qolSys.RequestSaveLoadout(s); }
+                ImGui::SameLine();
+                if (ImGui::Button(equipLabel)) { qolSys.RequestEquipLoadout(s); }
+                if (s < 2) ImGui::SameLine();
+            }
+            ImGui::EndDisabled();
+
+            ImGui::Separator();
             ImGui::TextUnformatted("Retry & Checkpoints:");
             if (ImGui::Checkbox("Death Quick Retry (Respawn at Room Entrance)", &cfg.gameplay.deathQuickRetry)) { changed = true; }
             if (ImGui::Checkbox("Boss Quick Retry (Instant Boss Arena Restart)", &cfg.gameplay.bossQuickRetry)) { changed = true; }
@@ -804,6 +824,8 @@ void RenderFeatureOverlayMenu(const uint8_t* ewram, size_t ewramSize) {
 
         ImGui::EndTabBar();
     }
+
+    ImGui::PopTextWrapPos();
 
     if (changed) {
         SaveAndPushConfig();
